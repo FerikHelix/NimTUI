@@ -1,5 +1,45 @@
 # Changelog
 
+## 0.3.0
+
+Charts, form controls, spinner, and clipboard copy.
+
+### Added
+
+- **Sparkline** (`sparkline`) — block-char mini chart with
+  auto/explicit range, flat/NaN handling, most-recent-points
+  windowing. Pure `sparklineLevels`/`sparklineString` helpers.
+- **Bar chart** (`barChart` / `barItem`) — horizontal or vertical
+  labeled bars with value labels and theme color cycling.
+  `barLengths` scaling is exported for tests.
+- **Line chart** (`lineChart` / `lineSeries`) — braille-dot
+  rendering (2×4 dots per cell), multiple series, y-axis min/max
+  labels, x labels, NaN breaks the line, flat/single-point safe.
+  `lineChartDots`/`brailleChar` mapping is exported.
+- **Checkbox** (`checkbox` / `CheckboxState`) — `[x]`/`[ ]`,
+  Space/Enter toggle, click toggle, focused style.
+- **Radio group** (`radioGroup` / `RadioState`) — `(•)`/`( )`,
+  ↑/↓/j/k move the highlight, Space/Enter selects, click selects.
+- **Select** (`select` / `SelectState`) — dropdown that opens
+  below or flips above, clamps to the frame, scrolls long lists,
+  type-ahead jump, Esc cancel, Tab closes and passes through to
+  the focus ring, mouse open/choose/outside-close.
+- **Spinner** (`spinner` / `SpinnerState`) — braille/line/dots/arc
+  frame sets, advanced from elapsed monotonic time on the app
+  tick (injectable clock for tests), optional label.
+- **Clipboard copy** (`app.copyToClipboard`) — OSC 52, queued
+  from event handlers and written once after the event batch.
+  Copy only; `osc52CopySequence` is exported for custom loops.
+- Gallery: 4 new pages (Charts, Controls, Spinner, Clipboard),
+  20 pages total; Controls page is a focus-ring form, Ctrl-P
+  palette gained goto/copy commands.
+
+### Compatibility
+
+- All v0.1/v0.2 APIs keep working unchanged; the existing test
+  suite passes as-is. `App` gained a `clipboard` field (shared
+  ref) — constructing `App` via `newApp` is unaffected.
+
 ## 0.2.0
 
 The widget set grows up: text editing, overlays, and theming.

@@ -1,21 +1,23 @@
 ## NimTUI widget gallery — the showcase app.
 ##
 ## Every built-in widget gets a page. Navigate with ↑/↓ (or click
-## the sidebar), interact with ←/→, quit with q. Input, Textarea
-## and Tree pages capture the keyboard while active (so q types
-## instead of quitting) — Esc returns to navigation. Ctrl-P opens
-## the command palette from anywhere.
+## the sidebar), interact with ←/→, quit with q. Input, Textarea,
+## Tree and Controls pages capture the keyboard while active (so q
+## types instead of quitting) — Esc returns to navigation. Ctrl-P
+## opens the command palette from anywhere.
 ##
 ## Run with: nimble gallery
 ##       or: nim c -d:release --path:src -o:bin/gallery examples/gallery.nim
 ##           ./bin/gallery
 
+import std/math
 import std/unicode
 import nimtui
 
 let pages = @["Block", "Paragraph", "List", "Table", "Tabs", "Gauge",
               "Scrollbar", "Colors", "Input", "Textarea", "Modal",
-              "Palette", "Tree", "Menu", "Toast", "Theme"]
+              "Palette", "Tree", "Menu", "Toast", "Theme",
+              "Charts", "Controls", "Spinner", "Clipboard"]
 
 const
   pageInput = 8
@@ -26,10 +28,16 @@ const
   pageMenu = 13
   pageToast = 14
   pageTheme = 15
+  pageCharts = 16
+  pageControls = 17
+  pageSpinner = 18
+  pageClipboard = 19
+
+var app = newApp(tickRateMs = 100)
 
 var
   page = 0
-  capture = false ## keyboard captured by Input/Textarea/Tree page
+  capture = false ## keyboard captured by editing/controls pages
   themeIdx = 0
   sidebarState = newListState(0)
   demoListState = newListState(2)
@@ -50,10 +58,11 @@ var
   emailState = newInputState("")
   passwordState = newInputState("")
   notesState = newTextareaState(
-    "NimTUI v0.2 notes\n" &
+    "NimTUI v0.3 notes\n" &
     "- input + textarea with real cursor\n" &
     "- modal, command palette, tree, menu\n" &
     "- toasts and themes\n" &
+    "- charts, controls, spinner, OSC 52\n" &
     "Type here — Esc returns to navigation.")
   modalState = ModalState(open: false)
   paletteState = newPaletteState()
@@ -63,17 +72,42 @@ var
   menuStatus = "(nothing chosen yet)"
   toasts = newToasts()
 
+  # v0.3 demo state
+  controlsFocus = newFocusRing(
+    ["updates", "notifications", "density", "editor"])
+  updatesState = newCheckboxState(false)
+  notificationsState = newCheckboxState(true)
+  densityState = newRadioState(1)
+  editorState = newSelectState(0)
+  checkboxRects: seq[Rect]
+  radioRect: Rect
+  selectRect: Rect
+  spinnerStates = [newSpinnerState(spinBraille, 80),
+                   newSpinnerState(spinLine, 120),
+                   newSpinnerState(spinDots, 300),
+                   newSpinnerState(spinArc, 150)]
+  clipboardStatus = "(nothing copied yet)"
+
+const clipboardSample = "Hello from NimTUI v0.3 — copied via OSC 52!"
+
+
 proc theme(): Theme = builtinThemes[themeIdx]
 proc accent(): Color = theme().accent
 proc muted(): Color = theme().muted
 proc textCol(): Color = theme().fg
+
+proc editorSelect(): Select =
+  select(@["micro", "vim", "helix", "emacs", "zed"], theme())
+
+proc densityGroup(): RadioGroup =
+  radioGroup(@["Compact", "Comfortable", "Spacious"], theme())
 
 let fruits = @["Apples", "Bananas", "Cherries", "Dates", "Elderberries",
                "Figs", "Grapes", "Honeydew", "Imbe", "Jackfruit",
                "Kiwis", "Lemons", "Mangoes", "Nectarines", "Oranges"]
 
 let tableRows = @[
-  @["nimtui", "0.2.0", "immediate-mode TUI"],
+  @["nimtui", "0.3.0", "immediate-mode TUI"],
   @["illwill", "0.4.1", "low-level terminal"],
   @["tatui", "1.0.0", "ratatui-style widgets"],
   @["illview", "0.1.0", "retained, Turbo Vision"],
@@ -91,6 +125,8 @@ let treeRoots = @[
         treeNode("layout.nim"), treeNode("menu.nim"),
         treeNode("overlay.nim"), treeNode("style.nim"),
         treeNode("theme.nim"), treeNode("tree.nim"),
+        treeNode("chart.nim"), treeNode("controls.nim"),
+        treeNode("clipboard.nim"),
         treeNode("unicode_width.nim"), treeNode("widgets.nim"),
       ], expanded = true),
       treeNode("nimtui.nim"),
@@ -100,7 +136,7 @@ let treeRoots = @[
     treeNode("tests", @[
       treeNode("tbuffer.nim"), treeNode("tevent.nim"),
       treeNode("tlayout.nim"), treeNode("twidgets.nim"),
-      treeNode("twidgets2.nim")]),
+      treeNode("twidgets2.nim"), treeNode("twidgets3.nim")]),
     treeNode("README.md"),
     treeNode("CHANGELOG.md"),
     treeNode("nimtui.nimble"),
@@ -140,6 +176,11 @@ proc currentPalette(): CommandPalette =
     command("goto-tree", "Go to Tree page", "page"),
     command("goto-menu", "Go to Menu page", "page"),
     command("goto-theme", "Go to Theme page", "page"),
+    command("goto-charts", "Go to Charts page", "page"),
+    command("goto-controls", "Go to Controls page", "page"),
+    command("goto-spinner", "Go to Spinner page", "page"),
+    command("goto-clipboard", "Go to Clipboard page", "page"),
+    command("copy-sample", "Copy sample text (OSC 52)", "c"),
     command("open-modal", "Open modal dialog", "Enter"),
     command("push-toast", "Push a toast", "1"),
     command("cycle-theme", "Cycle theme", "t"),
@@ -148,7 +189,8 @@ proc currentPalette(): CommandPalette =
 
 proc setPage(n: int) =
   page = clamp(n, 0, pages.len - 1)
-  capture = page in {pageInput, pageTextarea, pageTree}
+  capture = page in {pageInput, pageTextarea, pageTree, pageControls}
+  editorState.open = false
 
 proc cycleTheme() =
   themeIdx = (themeIdx + 1) mod builtinThemes.len
@@ -459,6 +501,136 @@ proc drawThemePage(f: var Frame, area: Rect) =
                             style(fg = muted(), bg = theme().bg), 8)
     x += max(name.len, 4) + 2
 
+# ------------------------------------------------------------- v0.3 pages
+
+proc drawChartsPage(f: var Frame, area: Rect) =
+  let rows = area.split(vertical, [length(5), length(9), fill()],
+                        spacing = 1)
+  # Sparkline: animated wave, most recent points on the right.
+  let sb = blk(theme(), title = " sparkline (live) ",
+               borderType = borderRounded, focused = true)
+  f.render(sb, rows[0])
+  var wave: seq[float]
+  let phase = tickCount.float * 0.15
+  for i in 0 ..< 72:
+    wave.add 5.0 + 4.0 * sin(phase + i.float * 0.35) +
+             1.5 * sin(phase * 1.7 + i.float * 0.11)
+  f.render(sparkline(wave, theme()),
+           sb.innerArea(rows[0]).inner(1, 1))
+  # Bar chart.
+  let bb = blk(theme(), title = " bar chart — commits per day ",
+               borderType = borderRounded, focused = true)
+  f.render(bb, rows[1])
+  f.render(barChart(@[
+    barItem("Mon", 12.0), barItem("Tue", 7.0), barItem("Wed", 19.0),
+    barItem("Thu", 9.0), barItem("Fri", 14.0), barItem("Sat", 4.0),
+    barItem("Sun", 6.0)], theme()),
+    bb.innerArea(rows[1]).inner(1, 0))
+  # Braille line chart, two series.
+  let lb = blk(theme(), title = " line chart (braille) — cpu / mem ",
+               borderType = borderRounded, focused = true)
+  f.render(lb, rows[2])
+  var cpu: seq[float]
+  var mem: seq[float]
+  for i in 0 ..< 36:
+    cpu.add 50.0 + 38.0 * sin(i.float * 0.42) +
+            10.0 * sin(i.float * 1.3)
+    mem.add 55.0 + 30.0 * cos(i.float * 0.3 + 1.0)
+  f.render(lineChart(@[lineSeries("cpu", cpu),
+                       lineSeries("mem", mem)], theme(),
+                     xLabels = @["00:00", "06:00", "12:00",
+                                 "18:00", "24:00"]),
+           lb.innerArea(rows[2]).inner(1, 0))
+
+proc drawControlsPage(f: var Frame, area: Rect) =
+  let b = blk(theme(), title = " controls (Tab to cycle) ",
+              borderType = borderRounded, focused = capture)
+  f.render(b, area)
+  let inner = b.innerArea(area).inner(2, 1)
+  let rows = inner.split(vertical,
+    [length(1), length(1), length(1), length(3), length(1),
+     length(1), length(2), fill()])
+  checkboxRects = @[rows[0], rows[1]]
+  f.render(checkbox("Email updates", theme()), rows[0],
+           updatesState,
+           focused = capture and
+                     controlsFocus.isFocused("updates"))
+  f.render(checkbox("Desktop notifications", theme()), rows[1],
+           notificationsState,
+           focused = capture and
+                     controlsFocus.isFocused("notifications"))
+  discard f.buf.setString(rows[2].x, rows[2].y, "Density",
+    if capture and controlsFocus.isFocused("density"):
+      theme().accentStyle
+    else:
+      theme().mutedStyle)
+  radioRect = rows[3]
+  f.render(densityGroup(), rows[3], densityState,
+           focused = capture and
+                     controlsFocus.isFocused("density"))
+  discard f.buf.setString(rows[4].x, rows[4].y, "Editor",
+    if capture and controlsFocus.isFocused("editor"):
+      theme().accentStyle
+    else:
+      theme().mutedStyle)
+  selectRect = rect(rows[5].x, rows[5].y,
+                    min(26, rows[5].width), 1)
+  let density = densityGroup().options[densityState.selected]
+  let status = "updates=" & (if updatesState.checked: "on"
+                             else: "off") &
+               "  notifications=" &
+               (if notificationsState.checked: "on" else: "off") &
+               "  density=" & density &
+               "  editor=" & editorSelect().selectedValue(
+                 editorState)
+  f.render(paragraph(status & "\nSpace toggles/selects · " &
+                     "↑/↓ move in radio/select · type a letter " &
+                     "in select · Esc navigation",
+                     style = theme().mutedStyle), rows[6])
+  # Select last: its open dropdown draws over the status text.
+  f.render(editorSelect(), selectRect, editorState,
+           focused = capture and
+                     controlsFocus.isFocused("editor"))
+
+proc drawSpinnerPage(f: var Frame, area: Rect) =
+  let rows = area.split(vertical,
+    [length(1), length(1), length(1), length(1), length(1), fill()],
+    spacing = 1)
+  f.render(paragraph("Spinners advance on the app tick; rendering " &
+                     "never advances them, and idle frames emit " &
+                     "no output.",
+                     style = theme().mutedStyle), rows[0])
+  let labels = ["braille — building NimTUI",
+                "line — linking",
+                "dots — waiting for network",
+                "arc — indexing"]
+  for i in 0 ..< 4:
+    f.render(spinner(labels[i], theme()), rows[i + 1],
+             spinnerStates[i])
+
+proc copySample() =
+  app.copyToClipboard(clipboardSample)
+  clipboardStatus = "OSC 52 sequence sent (" &
+                    $clipboardSample.len & " bytes)"
+  discard toasts.push("Copied via OSC 52", toastSuccess)
+
+proc drawClipboardPage(f: var Frame, area: Rect) =
+  let rows = area.split(vertical, [length(5), fill()], spacing = 1)
+  let b = blk(theme(), title = " sample text ",
+              borderType = borderRounded, focused = true)
+  f.render(b, rows[0])
+  f.render(paragraph(clipboardSample, theme()),
+           b.innerArea(rows[0]).inner(1, 1))
+  f.render(paragraph(
+    "Press c (or Enter) to copy the sample text with OSC 52. " &
+    "The copy lands on the clipboard of the machine your " &
+    "terminal runs on — even over SSH.\n\n" &
+    "Copy only: reading the clipboard back is not implemented " &
+    "(terminals block it for security). Inside tmux/Zellij the " &
+    "sequence may need passthrough/clipboard permission.\n\n" &
+    "Status: " & clipboardStatus, theme()),
+    rows[1].inner(1, 0))
+
 # ------------------------------------------------------------------- draw
 
 proc footerText(): string =
@@ -473,7 +645,14 @@ proc footerText(): string =
     of pageInput: " Tab next field · Enter save · Esc navigation"
     of pageTextarea: " typing… · Esc navigation"
     of pageTree: " ↑↓ move · → expand · ← collapse · Esc navigation"
+    of pageControls:
+      if editorState.open:
+        " ↑↓ choose · Enter select · Esc close dropdown"
+      else:
+        " Tab next control · Space toggle/select · Esc navigation"
     else: " Esc navigation"
+  elif page == pageClipboard:
+    " c copy sample (OSC 52) · ↑↓ page · Ctrl-P palette · q quit"
   else:
     " ↑↓ page · ←→ interact · Ctrl-P palette · click sidebar · q quit"
 
@@ -491,7 +670,7 @@ proc draw(f: var Frame) =
                           style(fg = accent(), bg = theme().panelBg,
                                 attrs = {attrBold}))
   discard f.buf.setString(hInner.x + 8, hInner.y,
-                          "widget gallery · v0.2.0",
+                          "widget gallery · v0.3.0",
                           style(fg = muted(), bg = theme().panelBg))
   let themeLabel = "theme: " & theme().name
   discard f.buf.setString(hInner.right - themeLabel.len, hInner.y,
@@ -523,7 +702,11 @@ proc draw(f: var Frame) =
   of pageTree: drawTreePage(f, main)
   of pageMenu: drawMenuPage(f, main)
   of pageToast: drawToastPage(f, main)
-  else: drawThemePage(f, main)
+  of pageTheme: drawThemePage(f, main)
+  of pageCharts: drawChartsPage(f, main)
+  of pageControls: drawControlsPage(f, main)
+  of pageSpinner: drawSpinnerPage(f, main)
+  else: drawClipboardPage(f, main)
   # Footer
   f.buf.fillRect(rows[2], " ", theme().panelStyle)
   f.render(paragraph(footerText(),
@@ -575,6 +758,11 @@ proc applyCommand(id: string): bool =
   of "goto-tree": setPage(pageTree)
   of "goto-menu": setPage(pageMenu)
   of "goto-theme": setPage(pageTheme)
+  of "goto-charts": setPage(pageCharts)
+  of "goto-controls": setPage(pageControls)
+  of "goto-spinner": setPage(pageSpinner)
+  of "goto-clipboard": setPage(pageClipboard)
+  of "copy-sample": copySample()
   of "open-modal": modalState.open = true
   of "push-toast":
     discard toasts.push("Hello from the command palette", toastSuccess)
@@ -611,6 +799,8 @@ proc onEvent(ev: Event): bool =
   if ev.kind == evTick:
     tickCount += 1
     discard toasts.update()
+    for i in 0 ..< spinnerStates.len:
+      discard spinnerStates[i].advance()
     return true
   # Overlays first: palette, modal, menu.
   if paletteState.open:
@@ -657,6 +847,31 @@ proc onEvent(ev: Event): bool =
           discard focusRing.focus(focusRing.ids[i])
           capture = true
           return true
+    if page == pageControls:
+      capture = true
+      if editorState.open:
+        if editorState.handleClick(editorSelect(), selectRect,
+                                   mainRect, ev):
+          discard controlsFocus.focus("editor")
+          return true
+      if checkboxRects.len == 2:
+        if updatesState.handleClick(
+            checkbox("Email updates", theme()), checkboxRects[0],
+            ev):
+          discard controlsFocus.focus("updates")
+          return true
+        if notificationsState.handleClick(
+            checkbox("Desktop notifications", theme()),
+            checkboxRects[1], ev):
+          discard controlsFocus.focus("notifications")
+          return true
+      if densityState.handleClick(densityGroup(), radioRect, ev):
+        discard controlsFocus.focus("density")
+        return true
+      if editorState.handleClick(editorSelect(), selectRect,
+                                 mainRect, ev):
+        discard controlsFocus.focus("editor")
+        return true
     if page == pageTree and treeRect.contains(ev.mouse.x, ev.mouse.y):
       let idx = treeState.offset + ev.mouse.y - treeRect.y
       let rows = visibleRows(treeRoots)
@@ -676,7 +891,8 @@ proc onEvent(ev: Event): bool =
     return true
   # Captured pages own the keyboard (q types instead of quitting).
   if capture:
-    if ev.kind == evKey and ev.key.kind == keyEsc:
+    if ev.kind == evKey and ev.key.kind == keyEsc and
+       not (page == pageControls and editorState.open):
       capture = false
       return true
     case page
@@ -699,6 +915,26 @@ proc onEvent(ev: Event): bool =
         discard notesState.handleEvent(ev)
     of pageTree:
       discard treeState.handleEvent(treeRoots, ev)
+    of pageControls:
+      var consumed = false
+      if editorState.open:
+        consumed = editorState.handleEvent(editorSelect(), ev)
+      if not consumed and controlsFocus.handleEvent(ev):
+        consumed = true
+      if not consumed:
+        case controlsFocus.current
+        of "updates":
+          discard updatesState.handleEvent(
+            checkbox("Email updates", theme()), ev)
+        of "notifications":
+          discard notificationsState.handleEvent(
+            checkbox("Desktop notifications", theme()), ev)
+        of "density":
+          discard densityState.handleEvent(densityGroup(), ev)
+        of "editor":
+          discard editorState.handleEvent(editorSelect(), ev)
+        else:
+          discard
     else:
       discard
     return true
@@ -720,8 +956,10 @@ proc onEvent(ev: Event): bool =
       interact(-1)
     of keyEnter:
       case page
-      of pageInput, pageTextarea, pageTree:
+      of pageInput, pageTextarea, pageTree, pageControls:
         capture = true
+      of pageClipboard:
+        copySample()
       of pageModal:
         modalState.open = true
       of pagePalette:
@@ -743,8 +981,11 @@ proc onEvent(ev: Event): bool =
       elif ev.isChar('k'):
         setPage(page - 1)
       elif ev.isChar('i') and
-           page in {pageInput, pageTextarea, pageTree}:
+           page in {pageInput, pageTextarea, pageTree,
+                    pageControls}:
         capture = true
+      elif ev.isChar('c') and page == pageClipboard:
+        copySample()
       elif ev.isChar('o') and page == pageModal:
         modalState.open = true
       elif ev.isChar('t') and page == pageTheme:
@@ -767,5 +1008,4 @@ proc onEvent(ev: Event): bool =
       discard
   true
 
-var app = newApp(tickRateMs = 100)
 app.run(draw = draw, onEvent = onEvent)
