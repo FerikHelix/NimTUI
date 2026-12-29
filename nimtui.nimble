@@ -1,6 +1,6 @@
 # Package
 
-version       = "0.1.0"
+version       = "0.2.0"
 author        = "Ferik Bagas Wardana"
 description   = "Immediate-mode terminal UI library for Nim (ratatui-style)"
 license       = "MIT"

@@ -6,11 +6,11 @@ function of your application state, redraw it every frame, and
 NimTUI diffs the result against the previous frame so only changed
 cells reach the terminal. Pure Nim, no dependencies, no macro DSL.
 
-> **Status: v0.1.0 — early.** The core (renderer, layout, events)
-> and the first widget set work and are tested. Text input,
-> textarea, modal dialogs, command palette, tree, menu, toast and
-> theming are planned for v0.2. Linux/POSIX first; Windows is not
-> supported yet.
+> **Status: v0.2.0 — early but usable.** Core renderer, layout,
+> events, the v0.1 widget set, plus text input/textarea, focus,
+> modal, command palette, tree, menu, toasts and theming — all
+> tested headlessly and in a real PTY. Linux/POSIX first; Windows
+> is not supported yet. See [CHANGELOG.md](CHANGELOG.md).
 
 ## Install
 
@@ -73,10 +73,68 @@ quit, on exception, and on SIGINT/SIGTERM.
   titles), `paragraph` (word wrap, alignment), `list` and `table`
   (stateful selection + scrolling), `tabs`, `gauge` (fractional
   blocks), `scrollbar`.
+- **Text editing** — `input` (placeholder, password masking,
+  prompt, horizontal scroll) and `textarea` (multi-line, line
+  numbers), both with full cursor editing, paste support, and the
+  real terminal cursor placed at the caret when focused.
+  `FocusRing` cycles focus with Tab/Shift-Tab.
+- **Overlays** — `modal` dialogs over a dimmed background,
+  `commandPalette` with fuzzy filtering, `menuBar` dropdowns, and
+  expiring `toasts` in the corner. Plus a `tree` widget with
+  expand/collapse and guide lines.
+- **Theming** — semantic `Theme` colors (`darkTheme`,
+  `lightTheme`, `highContrastTheme`, `draculaTheme`, or your own)
+  with theme-aware variants of every widget constructor.
 - **Headless rendering** — `renderHeadless(w, h, draw)` renders a
   frame into an in-memory buffer; `buffer.snapshot()` turns it into
   text. This is how the test suite verifies rendering without a
   terminal.
+
+## Editing, focus, overlays, themes
+
+State objects own the mutable bits; forward events and check the
+return value. Enter/Tab/Esc are not consumed by text widgets, so
+your app decides what they mean:
+
+```nim
+var focus = newFocusRing(["name", "email"])
+var name = newInputState()
+var email = newInputState()
+var paletteState = newPaletteState()
+let palette = commandPalette(@[
+  command("save", "Save profile", "Ctrl-S"),
+  command("quit", "Quit", "q")], theme = darkTheme)
+
+# draw:
+f.render(input(placeholder = "Name", prompt = "> ",
+               theme = darkTheme),
+         nameArea, name, focused = focus.isFocused("name"))
+f.render(input(placeholder = "Email", prompt = "> ",
+               theme = darkTheme),
+         emailArea, email, focused = focus.isFocused("email"))
+if paletteState.open:
+  f.render(palette, f.area, paletteState)
+
+# events:
+if paletteState.open:
+  if paletteState.handleEvent(palette, ev):
+    if paletteState.chosen >= 0: # run palette.commands[chosen]
+      discard
+    return true
+if ev.isCtrl('p'):
+  paletteState.openPalette()
+  return true
+if focus.handleEvent(ev): return true # Tab cycles
+case focus.current
+of "name": discard name.handleEvent(ev)
+of "email": discard email.handleEvent(ev)
+else: discard
+```
+
+Modals, menus, trees and toasts follow the same pattern — see the
+gallery source (`examples/gallery.nim`) for a working page per
+widget, including keyboard capture so `q` types into an input
+instead of quitting.
 
 ## Examples
 
@@ -102,15 +160,16 @@ nimble test
 - `block` is a Nim keyword, so the constructor is `blockWidget`
   (alias `blk`).
 
-## Limitations (v0.1)
+## Limitations (v0.2)
 
 - POSIX only (Linux tested; macOS should work via the same ANSI +
   termios path but is unverified). No Windows backend yet.
-- No text input/textarea, focus system, modal, command palette,
-  tree, menu, toast, or theming yet — planned for v0.2.
+- Textarea scrolls horizontally instead of soft-wrapping; cursor
+  movement is per-rune (combining sequences move in steps).
 - Unicode width is a compact range table, not full UAX #11/#29;
   exotic scripts may differ by a cell from some terminals.
 - No Kitty graphics / sixel images, no OSC 52 clipboard yet.
+  Ctrl-Z suspend is not handled specially.
 
 ## License
 

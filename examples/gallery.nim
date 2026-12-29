@@ -1,28 +1,36 @@
 ## NimTUI widget gallery — the showcase app.
 ##
 ## Every built-in widget gets a page. Navigate with ↑/↓ (or click
-## the sidebar), interact with the current demo using ←/→, quit
-## with q.
+## the sidebar), interact with ←/→, quit with q. Input, Textarea
+## and Tree pages capture the keyboard while active (so q types
+## instead of quitting) — Esc returns to navigation. Ctrl-P opens
+## the command palette from anywhere.
 ##
 ## Run with: nimble gallery
 ##       or: nim c -d:release --path:src -o:bin/gallery examples/gallery.nim
 ##           ./bin/gallery
 
-import std/strutils
+import std/unicode
 import nimtui
 
-const
-  accent = rgb(0, 200, 255)
-  accentDim = rgb(0, 110, 150)
-  panelBg = rgb(24, 28, 38)
-  textCol = rgb(220, 228, 240)
-  muted = rgb(130, 140, 160)
-
 let pages = @["Block", "Paragraph", "List", "Table", "Tabs", "Gauge",
-              "Scrollbar", "Colors"]
+              "Scrollbar", "Colors", "Input", "Textarea", "Modal",
+              "Palette", "Tree", "Menu", "Toast", "Theme"]
+
+const
+  pageInput = 8
+  pageTextarea = 9
+  pageModal = 10
+  pagePalette = 11
+  pageTree = 12
+  pageMenu = 13
+  pageToast = 14
+  pageTheme = 15
 
 var
   page = 0
+  capture = false ## keyboard captured by Input/Textarea/Tree page
+  themeIdx = 0
   sidebarState = newListState(0)
   demoListState = newListState(2)
   demoTableState = newTableState(1)
@@ -32,13 +40,40 @@ var
   tickCount = 0
   sidebarRect: Rect
   mainRect: Rect
+  menuRect: Rect
+  treeRect: Rect
+  inputRects: seq[Rect]
+
+  # v0.2 demo state
+  focusRing = newFocusRing(["name", "email", "password"])
+  nameState = newInputState("Ferik")
+  emailState = newInputState("")
+  passwordState = newInputState("")
+  notesState = newTextareaState(
+    "NimTUI v0.2 notes\n" &
+    "- input + textarea with real cursor\n" &
+    "- modal, command palette, tree, menu\n" &
+    "- toasts and themes\n" &
+    "Type here — Esc returns to navigation.")
+  modalState = ModalState(open: false)
+  paletteState = newPaletteState()
+  lastCommand = "(none yet)"
+  treeState = newTreeState(0)
+  menuState = newMenuBarState()
+  menuStatus = "(nothing chosen yet)"
+  toasts = newToasts()
+
+proc theme(): Theme = builtinThemes[themeIdx]
+proc accent(): Color = theme().accent
+proc muted(): Color = theme().muted
+proc textCol(): Color = theme().fg
 
 let fruits = @["Apples", "Bananas", "Cherries", "Dates", "Elderberries",
                "Figs", "Grapes", "Honeydew", "Imbe", "Jackfruit",
                "Kiwis", "Lemons", "Mangoes", "Nectarines", "Oranges"]
 
 let tableRows = @[
-  @["nimtui", "0.1.0", "immediate-mode TUI"],
+  @["nimtui", "0.2.0", "immediate-mode TUI"],
   @["illwill", "0.4.1", "low-level terminal"],
   @["tatui", "1.0.0", "ratatui-style widgets"],
   @["illview", "0.1.0", "retained, Turbo Vision"],
@@ -46,10 +81,80 @@ let tableRows = @[
   @["ngum", "0.1.0", "gum-style toolkit"],
 ]
 
-proc headerBlock(): Block =
-  blockWidget(borderType = borderRounded,
-              style = style(fg = textCol, bg = panelBg),
-              borderStyle = style(fg = accentDim, bg = panelBg))
+let treeRoots = @[
+  treeNode("nimtui", @[
+    treeNode("src", @[
+      treeNode("nimtui", @[
+        treeNode("app.nim"), treeNode("backend.nim"),
+        treeNode("buffer.nim"), treeNode("event.nim"),
+        treeNode("focus.nim"), treeNode("input.nim"),
+        treeNode("layout.nim"), treeNode("menu.nim"),
+        treeNode("overlay.nim"), treeNode("style.nim"),
+        treeNode("theme.nim"), treeNode("tree.nim"),
+        treeNode("unicode_width.nim"), treeNode("widgets.nim"),
+      ], expanded = true),
+      treeNode("nimtui.nim"),
+    ], expanded = true),
+    treeNode("examples", @[
+      treeNode("gallery.nim"), treeNode("hello.nim")]),
+    treeNode("tests", @[
+      treeNode("tbuffer.nim"), treeNode("tevent.nim"),
+      treeNode("tlayout.nim"), treeNode("twidgets.nim"),
+      treeNode("twidgets2.nim")]),
+    treeNode("README.md"),
+    treeNode("CHANGELOG.md"),
+    treeNode("nimtui.nimble"),
+  ], expanded = true),
+]
+
+proc currentMenuBar(): MenuBar =
+  menuBar(@[
+    menu("File", @[
+      menuItem("New", "Ctrl-N"),
+      menuItem("Open…", "Ctrl-O"),
+      menuSeparator(),
+      menuItem("Save", "Ctrl-S"),
+      menuItem("Save As…", "", enabled = false),
+      menuSeparator(),
+      menuItem("Quit", "q")]),
+    menu("Edit", @[
+      menuItem("Undo", "Ctrl-Z"),
+      menuItem("Redo", "Ctrl-Y"),
+      menuSeparator(),
+      menuItem("Cut", "Ctrl-X"),
+      menuItem("Copy", "Ctrl-C"),
+      menuItem("Paste", "Ctrl-V")]),
+    menu("View", @[
+      menuItem("Cycle theme", "t"),
+      menuItem("Command palette", "Ctrl-P"),
+      menuItem("Push toast", "1")]),
+    menu("Help", @[
+      menuItem("About NimTUI"),
+      menuItem("Keyboard shortcuts")]),
+  ], theme = theme())
+
+proc currentPalette(): CommandPalette =
+  commandPalette(@[
+    command("goto-input", "Go to Input page", "page"),
+    command("goto-textarea", "Go to Textarea page", "page"),
+    command("goto-tree", "Go to Tree page", "page"),
+    command("goto-menu", "Go to Menu page", "page"),
+    command("goto-theme", "Go to Theme page", "page"),
+    command("open-modal", "Open modal dialog", "Enter"),
+    command("push-toast", "Push a toast", "1"),
+    command("cycle-theme", "Cycle theme", "t"),
+    command("quit", "Quit gallery", "q"),
+  ], theme = theme())
+
+proc setPage(n: int) =
+  page = clamp(n, 0, pages.len - 1)
+  capture = page in {pageInput, pageTextarea, pageTree}
+
+proc cycleTheme() =
+  themeIdx = (themeIdx + 1) mod builtinThemes.len
+  discard toasts.push("Theme: " & theme().name, toastInfo)
+
+# ------------------------------------------------------------- v0.1 pages
 
 proc drawBlockPage(f: var Frame, area: Rect) =
   let rows = area.split(vertical, [fill(), fill()], spacing = 1)
@@ -60,62 +165,53 @@ proc drawBlockPage(f: var Frame, area: Rect) =
     ("rounded", borderRounded), ("thick", borderThick)]
   let cells = [top[0], top[1], bottom[0], bottom[1]]
   for i, (name, bt) in demos:
-    let b = blockWidget(title = " " & name & " ", borderType = bt,
-                        borderStyle = style(fg = accent),
-                        titleStyle = style(fg = brightWhite,
-                                           attrs = {attrBold}))
+    let b = blockWidget(theme(), title = " " & name & " ",
+                        borderType = bt, focused = true)
     f.render(b, cells[i])
     f.render(paragraph("Border type: " & name & "\nTitles sit on the " &
-                       "top border.", style = style(fg = muted)),
+                       "top border.", theme()),
              b.innerArea(cells[i]).inner(1, 0))
 
 proc drawParagraphPage(f: var Frame, area: Rect) =
   let cols = area.split(horizontal, [fill(), fill()], spacing = 2)
-  let b1 = blockWidget(title = " wrapped ", borderType = borderRounded,
-                       borderStyle = style(fg = accent))
+  let b1 = blk(theme(), title = " wrapped ",
+               borderType = borderRounded, focused = true)
   f.render(b1, cols[0])
   f.render(paragraph(
     "NimTUI paragraphs wrap text to the width of their area, " &
     "respecting Unicode display width — CJK characters and emoji " &
     "take two cells: 你好世界 🎉🚀✨ and combining marks like e\u0301 " &
     "take none.\n\nLong words are hard-broken so nothing ever " &
-    "overflows the frame.",
-    style = style(fg = textCol)), b1.innerArea(cols[0]).inner(1, 0))
-  let b2 = blockWidget(title = " aligned ", borderType = borderRounded,
-                       borderStyle = style(fg = accent))
+    "overflows the frame.", theme()),
+    b1.innerArea(cols[0]).inner(1, 0))
+  let b2 = blk(theme(), title = " aligned ",
+               borderType = borderRounded, focused = true)
   f.render(b2, cols[1])
   let inner = b2.innerArea(cols[1]).inner(1, 0)
   let rows = inner.split(vertical, [length(1), length(1), length(1),
                                     length(2)])
-  f.render(paragraph("left aligned", style = style(fg = textCol)),
-           rows[0])
-  f.render(paragraph("centered", style = style(fg = accent),
+  f.render(paragraph("left aligned", theme()), rows[0])
+  f.render(paragraph("centered", style = theme().accentStyle,
                      alignment = alignCenter), rows[1])
-  f.render(paragraph("right aligned", style = style(fg = textCol),
+  f.render(paragraph("right aligned", theme(),
                      alignment = alignRight), rows[2])
   f.render(paragraph("bold, italic, underline, dim, reverse, " &
                      "strikethrough — all in the Style type.",
-                     style = style(fg = muted, attrs = {attrItalic})),
+                     style = style(fg = muted(), bg = theme().bg,
+                                   attrs = {attrItalic})),
            rows[3])
 
 proc drawListPage(f: var Frame, area: Rect) =
   let cols = area.split(horizontal, [percent(55), fill()], spacing = 2)
-  let b = blockWidget(title = " fruits (←/→ to select) ",
-                      borderType = borderRounded,
-                      borderStyle = style(fg = accent))
+  let b = blk(theme(), title = " fruits (←/→ to select) ",
+              borderType = borderRounded, focused = true)
   f.render(b, cols[0])
   let inner = b.innerArea(cols[0])
   let listArea = rect(inner.x, inner.y, max(inner.width - 1, 0),
                       inner.height)
-  f.render(list(fruits,
-                style = style(fg = textCol),
-                highlightStyle = style(fg = black, bg = accent,
-                                       attrs = {attrBold})),
-           listArea, demoListState)
+  f.render(list(fruits, theme()), listArea, demoListState)
   f.render(scrollbar(vertical, fruits.len, demoListState.offset,
-                     inner.height,
-                     style = style(fg = accentDim),
-                     thumbStyle = style(fg = accent)),
+                     inner.height, theme()),
            rect(inner.right - 1, inner.y, 1, inner.height))
   let sel = fruits[demoListState.selected]
   f.render(paragraph("Selected: " & sel & "\n\nLists are stateful " &
@@ -123,45 +219,37 @@ proc drawListPage(f: var Frame, area: Rect) =
                      "keeps the selection visible and scrolls as " &
                      "needed.\n\nThis list has " & $fruits.len &
                      " items in a " & $inner.height & "-row viewport.",
-                     style = style(fg = textCol)), cols[1])
+                     theme()), cols[1])
 
 proc drawTablePage(f: var Frame, area: Rect) =
   let rows = area.split(vertical, [fill(), length(3)], spacing = 1)
-  let b = blockWidget(title = " Nim TUI ecosystem (←/→ to select) ",
-                      borderType = borderRounded,
-                      borderStyle = style(fg = accent))
+  let b = blk(theme(), title = " Nim TUI ecosystem (←/→ to select) ",
+              borderType = borderRounded, focused = true)
   f.render(b, rows[0])
-  f.render(table(@["package", "version", "style"], tableRows,
-                 widths = @[length(14), length(10), fill()],
-                 style = style(fg = textCol),
-                 headerStyle = style(fg = accent, attrs = {attrBold}),
-                 highlightStyle = style(fg = black, bg = accent,
-                                        attrs = {attrBold})),
+  f.render(table(@["package", "version", "style"], tableRows, theme(),
+                 widths = @[length(14), length(10), fill()]),
            b.innerArea(rows[0]).inner(1, 0), demoTableState)
   let sel = tableRows[demoTableState.selected]
   f.render(paragraph("Selected: " & sel[0] & " " & sel[1] & " — " &
                      sel[2] & ". Column widths are layout " &
                      "constraints: length, percent, fill, min, max.",
-                     style = style(fg = muted)), rows[1])
+                     style = theme().mutedStyle), rows[1])
 
 proc drawTabsPage(f: var Frame, area: Rect) =
   let rows = area.split(vertical, [length(3), fill()], spacing = 1)
-  let b = blockWidget(title = " tabs (←/→ to switch) ",
-                      borderType = borderRounded,
-                      borderStyle = style(fg = accent))
+  let b = blk(theme(), title = " tabs (←/→ to switch) ",
+              borderType = borderRounded, focused = true)
   f.render(b, rows[0])
-  f.render(tabs(["Overview", "Widgets", "Layout", "Events"],
-                selected = tabSelected,
-                style = style(fg = muted),
-                highlightStyle = style(fg = accent,
-                                       attrs = {attrBold, attrUnderline})),
+  f.render(tabs(["Overview", "Widgets", "Layout", "Events"], theme(),
+                selected = tabSelected),
            b.innerArea(rows[0]).inner(1, 0))
   let bodies = [
     "Overview: an immediate-mode TUI library for Nim, inspired by ratatui.",
-    "Widgets: block, paragraph, list, table, tabs, gauge, scrollbar.",
+    "Widgets: block, paragraph, list, table, tabs, gauge, scrollbar, " &
+      "input, textarea, modal, palette, tree, menu, toast.",
     "Layout: split any rect with length / percent / fill / min / max constraints.",
     "Events: keyboard, mouse, resize, bracketed paste, and idle ticks."]
-  f.render(paragraph(bodies[tabSelected], style = style(fg = textCol)),
+  f.render(paragraph(bodies[tabSelected], theme()),
            rows[1].inner(1, 0))
 
 proc drawGaugePage(f: var Frame, area: Rect) =
@@ -169,21 +257,21 @@ proc drawGaugePage(f: var Frame, area: Rect) =
                         [length(3), length(3), length(3), fill()],
                         spacing = 1)
   let animated = 0.5 + 0.45 * float((tickCount mod 40) - 20) / 20.0
-  f.render(gauge(gaugeRatio, label = "manual " &
-                 $(int(gaugeRatio * 100)) & "%  (←/→)",
-                 style = style(fg = muted),
-                 filledStyle = style(fg = accent)), rows[0])
+  f.render(gauge(gaugeRatio, theme(),
+                 label = "manual " & $(int(gaugeRatio * 100)) &
+                         "%  (←/→)"), rows[0])
   f.render(gauge(animated, label = "animated",
-                 style = style(fg = muted),
-                 filledStyle = style(fg = rgb(120, 230, 140))),
-           rows[1])
+                 style = theme().mutedStyle,
+                 filledStyle = style(fg = theme().success,
+                                     bg = theme().bg)), rows[1])
   f.render(gaugePercent(88, label = "88% of quota",
-                        style = style(fg = muted),
-                        filledStyle = style(fg = rgb(255, 180, 80))),
+                        style = theme().mutedStyle,
+                        filledStyle = style(fg = theme().warning,
+                                            bg = theme().bg)),
            rows[2])
   f.render(paragraph("Gauges render fractional blocks (▏▎▍▌▋▊▉█) " &
                      "for sub-cell precision, with the label centered " &
-                     "over the bar.", style = style(fg = muted)),
+                     "over the bar.", style = theme().mutedStyle),
            rows[3])
 
 proc drawScrollbarPage(f: var Frame, area: Rect) =
@@ -197,66 +285,227 @@ proc drawScrollbarPage(f: var Frame, area: Rect) =
   for i in scrollPos ..< min(scrollPos + visible, lines.len):
     if text.len > 0: text.add '\n'
     text.add lines[i]
-  f.render(paragraph(text, style = style(fg = textCol), wrap = false),
-           cols[0])
+  f.render(paragraph(text, theme(), wrap = false), cols[0])
   f.render(scrollbar(vertical, lines.len, scrollPos, visible,
-                     style = style(fg = accentDim),
-                     thumbStyle = style(fg = accent)),
+                     theme()),
            rect(cols[1].x, cols[1].y, 1, cols[1].height))
 
 proc drawColorsPage(f: var Frame, area: Rect) =
   let rows = area.split(vertical, [length(2), length(2), fill()],
                         spacing = 1)
-  f.render(paragraph("16 ANSI colors:", style = style(fg = muted)),
-           rows[0])
+  f.render(paragraph("16 ANSI colors:",
+                     style = theme().mutedStyle), rows[0])
   let ansiColors = [black, red, green, yellow, blue, magenta, cyan,
                     white, brightBlack, brightRed, brightGreen,
                     brightYellow, brightBlue, brightMagenta,
                     brightCyan, brightWhite]
   var x = rows[0].x
   for c in ansiColors:
-    discard f.buf.setString(x, rows[0].y + 1, "██", style(fg = c))
+    discard f.buf.setString(x, rows[0].y + 1, "██",
+                            style(fg = c, bg = theme().bg))
     x += 3
   f.render(paragraph("24-bit truecolor gradient:",
-                     style = style(fg = muted)), rows[1])
+                     style = theme().mutedStyle), rows[1])
   let w = max(rows[1].width, 1)
   for i in 0 ..< w:
     let t = i.float / w.float
     let c = rgb(int(255.0 * t), int(200.0 * (1.0 - t)),
                 int(255.0 * (1.0 - t)))
-    f.buf.setCell(rows[1].x + i, rows[1].y + 1, "█", style(fg = c))
+    f.buf.setCell(rows[1].x + i, rows[1].y + 1, "█",
+                  style(fg = c, bg = theme().bg))
   f.render(paragraph(
     "Styles combine foreground, background and attributes:\n" &
     "bold · dim · italic · underline · reverse · strikethrough\n\n" &
     "256-color palette indexes are supported too, via indexed(n).",
-    style = style(fg = textCol)), rows[2])
+    theme()), rows[2])
+
+# ------------------------------------------------------------- v0.2 pages
+
+proc drawInputPage(f: var Frame, area: Rect) =
+  let b = blk(theme(), title = " form (Tab to cycle fields) ",
+              borderType = borderRounded, focused = capture)
+  f.render(b, area)
+  let inner = b.innerArea(area).inner(2, 1)
+  let rows = inner.split(vertical,
+                         [length(1), length(1), length(1), length(1),
+                          length(1), length(1), length(2), fill()],
+                         spacing = 0)
+  let labels = ["Name", "Email", "Password"]
+  inputRects = @[]
+  for i, label in labels:
+    let labelRow = rows[i * 2]
+    let inputRow = rows[i * 2 + 1]
+    let id = focusRing.ids[i]
+    let focused = capture and focusRing.isFocused(id)
+    discard f.buf.setString(labelRow.x, labelRow.y, label,
+                            if focused: theme().accentStyle
+                            else: theme().mutedStyle)
+    inputRects.add inputRow
+    case i
+    of 0:
+      f.render(input(placeholder = "Your name", prompt = "> ",
+                     theme = theme()), inputRow, nameState,
+               focused = focused)
+    of 1:
+      f.render(input(placeholder = "you@example.com", prompt = "> ",
+                     theme = theme()), inputRow, emailState,
+               focused = focused)
+    else:
+      f.render(input(placeholder = "••••••••", prompt = "> ",
+                     password = true, theme = theme()),
+               inputRow, passwordState, focused = focused)
+  let status = "name=" & nameState.value &
+               "  email=" & emailState.value &
+               "  password=" & $passwordState.value.len & " chars" &
+               "\nEditing: ←→ Home/End Ctrl-A/E/K/U/W · paste works" &
+               " · Enter saves (toast) · Esc exits edit mode"
+  f.render(paragraph(status, style = theme().mutedStyle), rows[6])
+
+proc drawTextareaPage(f: var Frame, area: Rect) =
+  let rows = area.split(vertical, [fill(), length(2)], spacing = 1)
+  let b = blk(theme(), title = " notes ",
+              borderType = borderRounded, focused = capture)
+  f.render(b, rows[0])
+  f.render(textarea(placeholder = "Write something…",
+                    showLineNumbers = true, theme = theme()),
+           b.innerArea(rows[0]), notesState, focused = capture)
+  f.render(paragraph($notesState.lines.len & " lines · " &
+                     $notesState.value.len & " chars · cursor " &
+                     $(notesState.row + 1) & ":" &
+                     $(notesState.col + 1) &
+                     "\nEnter = newline · paste works · Esc exits",
+                     style = theme().mutedStyle), rows[1])
+
+proc drawModalPage(f: var Frame, area: Rect) =
+  f.render(paragraph(
+    "Modal dialogs dim the background and draw a centered box " &
+    "over the frame. The app draws content into the inner rect " &
+    "the modal returns.\n\n" &
+    "Press Enter (or o) to open the demo dialog.\n" &
+    "Esc closes it; Enter confirms and pushes a toast.",
+    theme()), area.inner(1, 1))
+
+proc drawPalettePage(f: var Frame, area: Rect) =
+  f.render(paragraph(
+    "The command palette fuzzy-filters a list of commands as you " &
+    "type. ↑/↓ select, Enter runs, Esc cancels.\n\n" &
+    "Press Ctrl-P (or : or Enter) to open it — it works from " &
+    "every page, not just this one.\n\n" &
+    "Last command: " & lastCommand,
+    theme()), area.inner(1, 1))
+
+proc drawTreePage(f: var Frame, area: Rect) =
+  let cols = area.split(horizontal, [percent(60), fill()], spacing = 2)
+  let b = blk(theme(), title = " project tree ",
+              borderType = borderRounded, focused = capture)
+  f.render(b, cols[0])
+  treeRect = b.innerArea(cols[0])
+  f.render(tree(theme = theme()), treeRect, treeRoots, treeState)
+  let rows = visibleRows(treeRoots)
+  let sel = if rows.len > 0:
+              rows[clamp(treeState.selected, 0, rows.len - 1)].node.label
+            else: ""
+  f.render(paragraph("Selected: " & sel & "\n\n" &
+                     "↑/↓ move · → expand · ← collapse/parent\n" &
+                     "Enter/Space toggle · click a row\n" &
+                     "Esc exits tree mode",
+                     theme()), cols[1])
+
+proc drawMenuPage(f: var Frame, area: Rect) =
+  menuRect = area
+  let bar = currentMenuBar()
+  f.render(bar, area, menuState)
+  let body = rect(area.x, area.y + 2, area.width,
+                  max(area.height - 2, 0))
+  f.render(paragraph(
+    "A menubar with dropdowns. Press Enter or F10 to open, " &
+    "or click a title.\n" &
+    "←/→ switch menus · ↑/↓ move · Enter choose · Esc close\n\n" &
+    "Chosen: " & menuStatus,
+    theme()), body.inner(1, 0))
+
+proc drawToastPage(f: var Frame, area: Rect) =
+  f.render(paragraph(
+    "Toasts stack in the bottom-right corner and expire on the " &
+    "app tick.\n\n" &
+    "1 = info    2 = success    3 = warning    4 = error\n" &
+    "d = dismiss oldest\n\n" &
+    "Active toasts: " & $toasts.queue.len,
+    theme()), area.inner(1, 1))
+
+proc drawThemePage(f: var Frame, area: Rect) =
+  var lines = "←/→ (or t) cycles the theme for the whole gallery.\n\n"
+  for i, t in builtinThemes:
+    lines.add (if i == themeIdx: "> " else: "  ") & t.name & "\n"
+  lines.add "\nSemantic colors: bg, panelBg, fg, muted, accent,\n" &
+            "border, selection, inputBg, success/warning/error/info.\n" &
+            "Widgets take theme = ... or use theme style helpers."
+  f.render(paragraph(lines, theme()), area.inner(1, 1))
+  # Swatches for the current theme
+  let swatches = [("bg", theme().bg), ("panel", theme().panelBg),
+                  ("fg", theme().fg), ("muted", theme().muted),
+                  ("accent", theme().accent),
+                  ("border", theme().border),
+                  ("success", theme().success),
+                  ("warning", theme().warning),
+                  ("error", theme().error)]
+  var x = area.x + 1
+  let y = area.bottom - 2
+  for (name, color) in swatches:
+    if x + 4 >= area.right: break
+    f.buf.setCell(x, y, "█", style(fg = color, bg = theme().bg))
+    f.buf.setCell(x + 1, y, "█", style(fg = color, bg = theme().bg))
+    discard f.buf.setString(x, y + 1, name,
+                            style(fg = muted(), bg = theme().bg), 8)
+    x += max(name.len, 4) + 2
+
+# ------------------------------------------------------------------- draw
+
+proc footerText(): string =
+  if paletteState.open:
+    " type to filter · ↑↓ select · Enter run · Esc cancel"
+  elif modalState.open:
+    " Enter confirm · Esc close"
+  elif menuState.isOpen:
+    " ←→ menu · ↑↓ item · Enter choose · Esc close"
+  elif capture:
+    case page
+    of pageInput: " Tab next field · Enter save · Esc navigation"
+    of pageTextarea: " typing… · Esc navigation"
+    of pageTree: " ↑↓ move · → expand · ← collapse · Esc navigation"
+    else: " Esc navigation"
+  else:
+    " ↑↓ page · ←→ interact · Ctrl-P palette · click sidebar · q quit"
 
 proc draw(f: var Frame) =
+  f.buf.fillRect(f.area, " ", theme().baseStyle)
   let rows = f.area.split(vertical, [length(3), fill(), length(1)])
   # Header
-  let hb = headerBlock()
+  let hb = blockWidget(borderType = borderRounded,
+                       style = theme().panelStyle,
+                       borderStyle = style(fg = theme().border,
+                                           bg = theme().panelBg))
   f.render(hb, rows[0])
   let hInner = hb.innerArea(rows[0]).inner(1, 0)
   discard f.buf.setString(hInner.x, hInner.y, "NimTUI",
-                          style(fg = accent, bg = panelBg,
+                          style(fg = accent(), bg = theme().panelBg,
                                 attrs = {attrBold}))
   discard f.buf.setString(hInner.x + 8, hInner.y,
-                          "widget gallery · v0.1.0",
-                          style(fg = muted, bg = panelBg))
+                          "widget gallery · v0.2.0",
+                          style(fg = muted(), bg = theme().panelBg))
+  let themeLabel = "theme: " & theme().name
+  discard f.buf.setString(hInner.right - themeLabel.len, hInner.y,
+                          themeLabel,
+                          style(fg = muted(), bg = theme().panelBg))
   # Body: sidebar + main
   let cols = rows[1].split(horizontal, [length(22), fill()], spacing = 1)
   sidebarRect = cols[0]
   mainRect = cols[1]
-  let sb = blockWidget(title = " widgets ", borderType = borderRounded,
-                       borderStyle = style(fg = accentDim),
-                       titleStyle = style(fg = muted))
+  let sb = blk(theme(), title = " widgets ",
+               borderType = borderRounded)
   f.render(sb, cols[0])
   sidebarState.selected = page
-  f.render(list(pages,
-                style = style(fg = textCol),
-                highlightStyle = style(fg = black, bg = accent,
-                                       attrs = {attrBold})),
-           sb.innerArea(cols[0]), sidebarState)
+  f.render(list(pages, theme()), sb.innerArea(cols[0]), sidebarState)
   let main = cols[1].inner(1, 1)
   case page
   of 0: drawBlockPage(f, main)
@@ -266,11 +515,36 @@ proc draw(f: var Frame) =
   of 4: drawTabsPage(f, main)
   of 5: drawGaugePage(f, main)
   of 6: drawScrollbarPage(f, main)
-  else: drawColorsPage(f, main)
+  of 7: drawColorsPage(f, main)
+  of pageInput: drawInputPage(f, main)
+  of pageTextarea: drawTextareaPage(f, main)
+  of pageModal: drawModalPage(f, main)
+  of pagePalette: drawPalettePage(f, main)
+  of pageTree: drawTreePage(f, main)
+  of pageMenu: drawMenuPage(f, main)
+  of pageToast: drawToastPage(f, main)
+  else: drawThemePage(f, main)
   # Footer
-  f.render(paragraph(" ↑↓ page · ←→ interact · click sidebar · q quit",
-                     style = style(fg = muted, bg = panelBg)),
+  f.buf.fillRect(rows[2], " ", theme().panelStyle)
+  f.render(paragraph(footerText(),
+                     style = style(fg = muted(),
+                                   bg = theme().panelBg)),
            rows[2])
+  # Overlays, back to front: toasts, modal, palette.
+  f.render(toasts, f.area, theme())
+  if modalState.open:
+    let inner = f.render(modal(title = "Confirm", width = 44,
+                               height = 9, theme = theme()),
+                         f.area, modalState)
+    f.render(paragraph(
+      "Save changes to " & nameState.value & "'s profile?\n\n" &
+      "[ Enter ] Save        [ Esc ] Cancel",
+      style = theme().panelStyle), inner)
+    f.hideCursor()
+  if paletteState.open:
+    f.render(currentPalette(), f.area, paletteState)
+
+# ----------------------------------------------------------------- events
 
 proc interact(dir: int) =
   case page
@@ -286,43 +560,211 @@ proc interact(dir: int) =
     gaugeRatio = clamp(gaugeRatio + dir.float * 0.05, 0.0, 1.0)
   of 6:
     scrollPos = max(scrollPos + dir * 3, 0)
+  of pageTheme:
+    themeIdx = (themeIdx + dir + builtinThemes.len) mod
+               builtinThemes.len
   else:
     discard
 
+proc applyCommand(id: string): bool =
+  ## Returns false when the gallery should quit.
+  lastCommand = id
+  case id
+  of "goto-input": setPage(pageInput)
+  of "goto-textarea": setPage(pageTextarea)
+  of "goto-tree": setPage(pageTree)
+  of "goto-menu": setPage(pageMenu)
+  of "goto-theme": setPage(pageTheme)
+  of "open-modal": modalState.open = true
+  of "push-toast":
+    discard toasts.push("Hello from the command palette", toastSuccess)
+  of "cycle-theme": cycleTheme()
+  of "quit": return false
+  else: discard
+  true
+
+proc applyMenuChoice() =
+  if menuState.chosenMenu >= 0:
+    let bar = currentMenuBar()
+    let label = bar.menus[menuState.chosenMenu]
+                  .items[menuState.chosenItem].label
+    menuStatus = bar.menus[menuState.chosenMenu].title & " → " & label
+    case label
+    of "Quit":
+      discard toasts.push("Use q to quit the gallery", toastWarning)
+    of "Cycle theme":
+      cycleTheme()
+    of "Command palette":
+      paletteState.openPalette()
+    of "Push toast":
+      discard toasts.push("Toast from the menu", toastInfo)
+    of "About NimTUI":
+      modalState.open = true
+    else:
+      discard toasts.push(menuStatus, toastInfo)
+    menuState.chosenMenu = -1
+    menuState.chosenItem = -1
+
 proc onEvent(ev: Event): bool =
-  if ev.isChar('q') or ev.isCtrl('c'):
+  if ev.isCtrl('c'):
     return false
-  case ev.kind
-  of evTick:
+  if ev.kind == evTick:
     tickCount += 1
-  of evKey:
+    discard toasts.update()
+    return true
+  # Overlays first: palette, modal, menu.
+  if paletteState.open:
+    if paletteState.handleEvent(currentPalette(), ev):
+      if paletteState.chosen >= 0:
+        let cmd = currentPalette().commands[paletteState.chosen]
+        paletteState.chosen = -1
+        return applyCommand(cmd.id)
+      return true
+    return true
+  if modalState.open:
+    if modalState.handleEvent(ev):
+      return true # Esc closed it
+    if ev.kind == evKey and ev.key.kind == keyEnter:
+      modalState.open = false
+      discard toasts.push("Changes saved", toastSuccess)
+    return true
+  if ev.isCtrl('p'):
+    paletteState.openPalette()
+    return true
+  if menuState.isOpen:
+    if menuState.handleClick(currentMenuBar(), menuRect, ev):
+      applyMenuChoice()
+      return true
+    if menuState.handleEvent(currentMenuBar(), ev):
+      applyMenuChoice()
+    return true
+  # Mouse: sidebar navigation, menu titles, form fields, tree rows.
+  if ev.kind == evMouse and ev.mouse.kind == mousePress and
+     ev.mouse.button == btnLeft:
+    let inner = sidebarRect.inner(1, 1)
+    if inner.contains(ev.mouse.x, ev.mouse.y):
+      let idx = sidebarState.offset + ev.mouse.y - inner.y
+      if idx >= 0 and idx < pages.len:
+        setPage(idx)
+      return true
+    if page == pageMenu and
+       menuState.handleClick(currentMenuBar(), menuRect, ev):
+      applyMenuChoice()
+      return true
+    if page == pageInput:
+      for i, r in inputRects:
+        if r.contains(ev.mouse.x, ev.mouse.y):
+          discard focusRing.focus(focusRing.ids[i])
+          capture = true
+          return true
+    if page == pageTree and treeRect.contains(ev.mouse.x, ev.mouse.y):
+      let idx = treeState.offset + ev.mouse.y - treeRect.y
+      let rows = visibleRows(treeRoots)
+      if idx >= 0 and idx < rows.len:
+        treeState.selected = idx
+        capture = true
+        if rows[idx].node.children.len > 0:
+          rows[idx].node.expanded = not rows[idx].node.expanded
+      return true
+    return true
+  if ev.kind == evMouse:
+    if not capture:
+      if ev.mouse.kind == mouseWheelDown:
+        setPage(page + 1)
+      elif ev.mouse.kind == mouseWheelUp:
+        setPage(page - 1)
+    return true
+  # Captured pages own the keyboard (q types instead of quitting).
+  if capture:
+    if ev.kind == evKey and ev.key.kind == keyEsc:
+      capture = false
+      return true
+    case page
+    of pageInput:
+      if focusRing.handleEvent(ev):
+        return true
+      if ev.kind == evKey and ev.key.kind == keyEnter:
+        discard toasts.push("Saved profile for " & nameState.value,
+                            toastSuccess)
+        return true
+      case focusRing.current
+      of "name": discard nameState.handleEvent(ev)
+      of "email": discard emailState.handleEvent(ev)
+      of "password": discard passwordState.handleEvent(ev)
+      else: discard
+    of pageTextarea:
+      if ev.kind == evKey and ev.key.kind == keyTab:
+        notesState.insertText("  ")
+      else:
+        discard notesState.handleEvent(ev)
+    of pageTree:
+      discard treeState.handleEvent(treeRoots, ev)
+    else:
+      discard
+    return true
+  # Navigation mode.
+  if ev.isChar('q'):
+    return false
+  if ev.isChar(':'):
+    paletteState.openPalette()
+    return true
+  if ev.kind == evKey:
     case ev.key.kind
     of keyDown:
-      page = min(page + 1, pages.len - 1)
+      setPage(page + 1)
     of keyUp:
-      page = max(page - 1, 0)
+      setPage(page - 1)
     of keyRight:
       interact(1)
     of keyLeft:
       interact(-1)
+    of keyEnter:
+      case page
+      of pageInput, pageTextarea, pageTree:
+        capture = true
+      of pageModal:
+        modalState.open = true
+      of pagePalette:
+        paletteState.openPalette()
+      of pageMenu:
+        menuState.openMenu(currentMenuBar(), 0)
+      of pageToast:
+        discard toasts.push("Hello, toast!", toastInfo)
+      of pageTheme:
+        cycleTheme()
+      else:
+        discard
+    of keyF:
+      if ev.key.f == 10 and page == pageMenu:
+        menuState.openMenu(currentMenuBar(), 0)
     of keyChar:
-      if ev.isChar('j'): page = min(page + 1, pages.len - 1)
-      elif ev.isChar('k'): page = max(page - 1, 0)
+      if ev.isChar('j'):
+        setPage(page + 1)
+      elif ev.isChar('k'):
+        setPage(page - 1)
+      elif ev.isChar('i') and
+           page in {pageInput, pageTextarea, pageTree}:
+        capture = true
+      elif ev.isChar('o') and page == pageModal:
+        modalState.open = true
+      elif ev.isChar('t') and page == pageTheme:
+        cycleTheme()
+      elif page == pageToast:
+        case ev.key.ch
+        of Rune('1'):
+          discard toasts.push("Info toast", toastInfo)
+        of Rune('2'):
+          discard toasts.push("Success toast", toastSuccess)
+        of Rune('3'):
+          discard toasts.push("Warning toast", toastWarning)
+        of Rune('4'):
+          discard toasts.push("Error toast", toastError)
+        of Rune('d'):
+          discard toasts.dismissOldest()
+        else:
+          discard
     else:
       discard
-  of evMouse:
-    if ev.mouse.kind == mousePress and ev.mouse.button == btnLeft:
-      let inner = sidebarRect.inner(1, 1)
-      if inner.contains(ev.mouse.x, ev.mouse.y):
-        let idx = ev.mouse.y - inner.y
-        if idx >= 0 and idx < pages.len:
-          page = idx
-    elif ev.mouse.kind == mouseWheelDown:
-      page = min(page + 1, pages.len - 1)
-    elif ev.mouse.kind == mouseWheelUp:
-      page = max(page - 1, 0)
-  else:
-    discard
   true
 
 var app = newApp(tickRateMs = 100)
