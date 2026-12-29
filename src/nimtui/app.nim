@@ -20,6 +20,10 @@
 ## cursor; after drawing, the real terminal cursor is shown at the
 ## caret. Frames where nothing sets a cursor hide it again. You can
 ## also call `f.setCursor(x, y)` yourself.
+##
+## `app.copyToClipboard(text)` queues an OSC 52 clipboard copy from
+## an event handler; the loop writes it after the event batch, so
+## it fires exactly once per action (see `clipboard`).
 
 import ./layout
 import ./buffer
@@ -31,6 +35,9 @@ import ./input
 import ./tree
 import ./menu
 import ./overlay
+import ./chart
+import ./controls
+import ./clipboard
 
 type
   Frame* = object
@@ -46,9 +53,18 @@ type
   App* = object
     tickRateMs*: int ## idle timeout; an evTick fires when it elapses
     mouse*: bool
+    clipboard*: Clipboard ## pending OSC 52 copies (shared ref)
 
 proc newApp*(tickRateMs: int = 250, mouse: bool = true): App =
-  App(tickRateMs: max(tickRateMs, 1), mouse: mouse)
+  App(tickRateMs: max(tickRateMs, 1), mouse: mouse,
+      clipboard: newClipboard())
+
+proc copyToClipboard*(app: App, text: string) =
+  ## Queue `text` for the terminal clipboard via OSC 52. Call from
+  ## an event handler, not from draw; the sequence is written once,
+  ## after the current event batch. Copy only — see `clipboard`
+  ## for terminal/multiplexer support notes.
+  app.clipboard.copy(text)
 
 proc setCursor*(f: var Frame, x, y: int) =
   f.cursorX = x
@@ -118,6 +134,35 @@ proc render*(f: var Frame, widget: CommandPalette, area: Rect,
 proc render*(f: var Frame, toasts: Toasts, area: Rect,
              theme: Theme = defaultTheme) =
   toasts.render(f.buf, area, theme)
+
+# ------------------------------------------------------- v0.3 widgets
+
+proc render*(f: var Frame, widget: Sparkline, area: Rect) =
+  widget.render(f.buf, area)
+
+proc render*(f: var Frame, widget: BarChart, area: Rect) =
+  widget.render(f.buf, area)
+
+proc render*(f: var Frame, widget: LineChart, area: Rect) =
+  widget.render(f.buf, area)
+
+proc render*(f: var Frame, widget: Checkbox, area: Rect,
+             state: CheckboxState, focused: bool = false) =
+  widget.render(f.buf, area, state, focused)
+
+proc render*(f: var Frame, widget: RadioGroup, area: Rect,
+             state: var RadioState, focused: bool = false) =
+  widget.render(f.buf, area, state, focused)
+
+proc render*(f: var Frame, widget: Select, area: Rect,
+             state: var SelectState, focused: bool = false) =
+  ## Render selects after the content below them: an open dropdown
+  ## draws over it.
+  widget.render(f.buf, area, state, focused)
+
+proc render*(f: var Frame, widget: Spinner, area: Rect,
+             state: SpinnerState) =
+  widget.render(f.buf, area, state)
 
 # ------------------------------------------------------------- headless
 
@@ -196,7 +241,11 @@ proc run*(app: App, draw: DrawProc, onEvent: EventProc) =
         if not onEvent(ev):
           quit = true
           break
+      # Clipboard copies queued by event handlers go out once,
+      # after the batch — including on the quitting batch.
+      writeRaw(app.clipboard.drain())
       if quit:
         break
   finally:
+    writeRaw(app.clipboard.drain())
     term.leave()

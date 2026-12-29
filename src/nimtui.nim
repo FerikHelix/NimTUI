@@ -31,7 +31,11 @@ import nimtui/input
 import nimtui/tree
 import nimtui/menu
 import nimtui/overlay
+import nimtui/chart
+import nimtui/controls
+import nimtui/clipboard
 import nimtui/app
 
 export style, theme, unicode_width, layout, buffer, event, backend,
-       widgets, focus, input, tree, menu, overlay, app
+       widgets, focus, input, tree, menu, overlay, chart, controls,
+       clipboard, app
