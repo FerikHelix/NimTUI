@@ -34,8 +34,12 @@ import nimtui/overlay
 import nimtui/chart
 import nimtui/controls
 import nimtui/clipboard
+import nimtui/slider
+import nimtui/calendar
+import nimtui/markdown
+import nimtui/image
 import nimtui/app
 
 export style, theme, unicode_width, layout, buffer, event, backend,
        widgets, focus, input, tree, menu, overlay, chart, controls,
-       clipboard, app
+       clipboard, slider, calendar, markdown, image, app

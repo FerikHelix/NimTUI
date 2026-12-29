@@ -24,6 +24,9 @@
 ## `app.copyToClipboard(text)` queues an OSC 52 clipboard copy from
 ## an event handler; the loop writes it after the event batch, so
 ## it fires exactly once per action (see `clipboard`).
+## `app.displayImage(img, area)` queues a native-protocol image
+## (Kitty/Sixel) the same way (see `image`); half-block images
+## render into the frame like any widget.
 
 import ./layout
 import ./buffer
@@ -38,6 +41,10 @@ import ./overlay
 import ./chart
 import ./controls
 import ./clipboard
+import ./slider
+import ./calendar
+import ./markdown
+import ./image
 
 type
   Frame* = object
@@ -54,10 +61,11 @@ type
     tickRateMs*: int ## idle timeout; an evTick fires when it elapses
     mouse*: bool
     clipboard*: Clipboard ## pending OSC 52 copies (shared ref)
+    images*: ImageQueue ## pending native image sequences (ref)
 
 proc newApp*(tickRateMs: int = 250, mouse: bool = true): App =
   App(tickRateMs: max(tickRateMs, 1), mouse: mouse,
-      clipboard: newClipboard())
+      clipboard: newClipboard(), images: newImageQueue())
 
 proc copyToClipboard*(app: App, text: string) =
   ## Queue `text` for the terminal clipboard via OSC 52. Call from
@@ -65,6 +73,36 @@ proc copyToClipboard*(app: App, text: string) =
   ## after the current event batch. Copy only — see `clipboard`
   ## for terminal/multiplexer support notes.
   app.clipboard.copy(text)
+
+proc displayImage*(app: App, img: PixelBuffer, area: Rect,
+                   protocol: ImageProtocol =
+                     detectImageProtocol(),
+                   id: int = 1): bool =
+  ## Queue a native-protocol image (Kitty/Sixel) at `area`. Call
+  ## from an event handler, not from draw; written once after the
+  ## event batch. Returns false when nothing was queued
+  ## (half-block renders into the frame instead; iTerm2 needs
+  ## encoded bytes via `displayEncodedImage`). Reserve blank
+  ## cells under the image — see `image` module docs.
+  let sequence = imageSequenceAt(img, area, protocol, id)
+  if sequence.len == 0:
+    return false
+  app.images.queueRaw(sequence)
+  true
+
+proc displayEncodedImage*(app: App, encodedBytes: string,
+                          area: Rect,
+                          name: string = "image.png"): bool =
+  ## Queue an iTerm2 inline image from encoded file bytes
+  ## (PNG/JPEG/...). NimTUI does not encode image formats.
+  let move = "\e[" & $(area.y + 1) & ";" & $(area.x + 1) & "H"
+  app.images.queueRaw(move & iterm2ImageSequence(
+    encodedBytes, area.width, area.height, name))
+  true
+
+proc deleteImages*(app: App, id: int = 0) =
+  ## Queue a Kitty image delete (one id, or all when id = 0).
+  app.images.queueRaw(kittyDeleteSequence(id))
 
 proc setCursor*(f: var Frame, x, y: int) =
   f.cursorX = x
@@ -164,6 +202,23 @@ proc render*(f: var Frame, widget: Spinner, area: Rect,
              state: SpinnerState) =
   widget.render(f.buf, area, state)
 
+# ------------------------------------------------------- v0.4 widgets
+
+proc render*(f: var Frame, widget: Slider, area: Rect,
+             state: SliderState, focused: bool = false) =
+  widget.render(f.buf, area, state, focused)
+
+proc render*(f: var Frame, widget: Calendar, area: Rect,
+             state: CalendarState, focused: bool = false) =
+  widget.render(f.buf, area, state, focused)
+
+proc render*(f: var Frame, widget: Markdown, area: Rect,
+             state: var MarkdownState) =
+  widget.render(f.buf, area, state)
+
+proc render*(f: var Frame, widget: HalfBlockImage, area: Rect) =
+  widget.render(f.buf, area)
+
 # ------------------------------------------------------------- headless
 
 proc renderHeadless*(width, height: int, draw: DrawProc): Buffer =
@@ -244,8 +299,10 @@ proc run*(app: App, draw: DrawProc, onEvent: EventProc) =
       # Clipboard copies queued by event handlers go out once,
       # after the batch — including on the quitting batch.
       writeRaw(app.clipboard.drain())
+      writeRaw(app.images.drain())
       if quit:
         break
   finally:
     writeRaw(app.clipboard.drain())
+    writeRaw(app.images.drain())
     term.leave()
