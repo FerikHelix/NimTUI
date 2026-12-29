@@ -10,6 +10,7 @@
 
 import std/strutils
 import ./style
+import ./theme
 import ./layout
 import ./buffer
 import ./unicode_width
@@ -455,3 +456,60 @@ proc render*(s: Scrollbar, buf: var Buffer, area: Rect) =
       buf.setCell(area.x + i, area.y,
                   if inThumb: s.thumbSymbol else: s.trackSymbol,
                   if inThumb: s.thumbStyle else: s.style)
+
+# ------------------------------------------------- theme-aware variants
+# Same widgets, styled from a Theme. The plain constructors above
+# keep working unchanged; these are for apps that theme.
+
+proc blockWidget*(theme: Theme, title: string = "",
+                  borderType: BorderType = borderSingle,
+                  borders: bool = true,
+                  focused: bool = false): Block =
+  blockWidget(title = title, borderType = borderType,
+              borders = borders, style = theme.baseStyle,
+              borderStyle = theme.borderStyle(focused),
+              titleStyle = theme.titleStyle(focused))
+
+proc blk*(theme: Theme, title: string = "",
+          borderType: BorderType = borderSingle,
+          focused: bool = false): Block =
+  blockWidget(theme, title = title, borderType = borderType,
+              focused = focused)
+
+proc paragraph*(text: string, theme: Theme,
+                alignment: Alignment = alignLeft,
+                wrap: bool = true): Paragraph =
+  paragraph(text, style = theme.baseStyle, alignment = alignment,
+            wrap = wrap)
+
+proc list*(items: seq[ListItem], theme: Theme): List =
+  list(items, style = theme.baseStyle,
+       highlightStyle = theme.selectionStyle)
+
+proc list*(items: openArray[string], theme: Theme): List =
+  list(items, style = theme.baseStyle,
+       highlightStyle = theme.selectionStyle)
+
+proc table*(header: seq[string], rows: seq[seq[string]],
+            theme: Theme, widths: seq[Constraint] = @[]): Table =
+  table(header, rows, widths = widths, style = theme.baseStyle,
+        headerStyle = style(fg = theme.accent, bg = theme.bg,
+                            attrs = {attrBold}),
+        highlightStyle = theme.selectionStyle)
+
+proc tabs*(titles: openArray[string], theme: Theme,
+           selected: int = 0): Tabs =
+  tabs(titles, selected = selected,
+       style = theme.mutedStyle,
+       highlightStyle = style(fg = theme.accent, bg = theme.bg,
+                              attrs = {attrBold, attrUnderline}))
+
+proc gauge*(ratio: float, theme: Theme, label: string = ""): Gauge =
+  gauge(ratio, label = label, style = theme.mutedStyle,
+        filledStyle = style(fg = theme.accent, bg = theme.bg))
+
+proc scrollbar*(direction: Direction, contentLength, position,
+                viewportLength: int, theme: Theme): Scrollbar =
+  scrollbar(direction, contentLength, position, viewportLength,
+            style = style(fg = theme.border, bg = theme.bg),
+            thumbStyle = style(fg = theme.accent, bg = theme.bg))

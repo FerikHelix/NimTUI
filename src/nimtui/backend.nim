@@ -98,6 +98,24 @@ proc clearScreen*() =
 proc drawFrame*(prev, curr: Buffer) =
   writeRaw(diffAnsi(prev, curr))
 
+proc showCursorAt*(x, y: int) =
+  writeRaw("\e[" & $(y + 1) & ";" & $(x + 1) & "H\e[?25h")
+
+proc hideCursor*() =
+  writeRaw("\e[?25l")
+
+proc drawFrame*(prev, curr: Buffer, cursorX, cursorY: int,
+                cursorVisible: bool) =
+  ## Diff-draw a frame, then position/show the real cursor (for
+  ## text input carets) or hide it.
+  var data = diffAnsi(prev, curr)
+  if cursorVisible:
+    data.add "\e[" & $(cursorY + 1) & ";" & $(cursorX + 1) &
+             "H\e[?25h"
+  else:
+    data.add "\e[?25l"
+  writeRaw(data)
+
 proc readInput*(timeoutMs: int): tuple[data: string, eof: bool] =
   ## Wait up to `timeoutMs` for input; returns the bytes read
   ## (possibly "" on timeout) and whether stdin hit EOF.

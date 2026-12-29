@@ -19,12 +19,19 @@
 ## ```
 
 import nimtui/style
+import nimtui/theme
 import nimtui/unicode_width
 import nimtui/layout
 import nimtui/buffer
 import nimtui/event
 import nimtui/backend
 import nimtui/widgets
+import nimtui/focus
+import nimtui/input
+import nimtui/tree
+import nimtui/menu
+import nimtui/overlay
 import nimtui/app
 
-export style, unicode_width, layout, buffer, event, backend, widgets, app
+export style, theme, unicode_width, layout, buffer, event, backend,
+       widgets, focus, input, tree, menu, overlay, app

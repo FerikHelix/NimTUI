@@ -15,17 +15,30 @@
 ##
 ## Returning `false` from `onEvent` quits. The terminal is restored
 ## on quit, on exception, and on SIGINT/SIGTERM.
+##
+## Text widgets rendered with `focused = true` set the frame
+## cursor; after drawing, the real terminal cursor is shown at the
+## caret. Frames where nothing sets a cursor hide it again. You can
+## also call `f.setCursor(x, y)` yourself.
 
 import ./layout
 import ./buffer
 import ./event
 import ./backend
+import ./theme
 import ./widgets
+import ./input
+import ./tree
+import ./menu
+import ./overlay
 
 type
   Frame* = object
     buf*: Buffer
     area*: Rect
+    cursorX*: int
+    cursorY*: int
+    cursorVisible*: bool
 
   DrawProc* = proc(f: var Frame) {.closure.}
   EventProc* = proc(ev: Event): bool {.closure.}
@@ -36,6 +49,20 @@ type
 
 proc newApp*(tickRateMs: int = 250, mouse: bool = true): App =
   App(tickRateMs: max(tickRateMs, 1), mouse: mouse)
+
+proc setCursor*(f: var Frame, x, y: int) =
+  f.cursorX = x
+  f.cursorY = y
+  f.cursorVisible = true
+
+proc setCursor*(f: var Frame, pos: CursorPos) =
+  if pos.visible:
+    f.setCursor(pos.x, pos.y)
+
+proc hideCursor*(f: var Frame) =
+  f.cursorVisible = false
+
+# ------------------------------------------------------- v0.1 widgets
 
 proc render*(f: var Frame, widget: Block, area: Rect) =
   widget.render(f.buf, area)
@@ -60,6 +87,40 @@ proc render*(f: var Frame, widget: Table, area: Rect,
              state: var TableState) =
   widget.render(f.buf, area, state)
 
+# ------------------------------------------------------- v0.2 widgets
+
+proc render*(f: var Frame, widget: Input, area: Rect,
+             state: var InputState, focused: bool = false) =
+  f.setCursor(widget.render(f.buf, area, state, focused))
+
+proc render*(f: var Frame, widget: Textarea, area: Rect,
+             state: var TextareaState, focused: bool = false) =
+  f.setCursor(widget.render(f.buf, area, state, focused))
+
+proc render*(f: var Frame, widget: Tree, area: Rect,
+             roots: seq[TreeNode], state: var TreeState) =
+  widget.render(f.buf, area, roots, state)
+
+proc render*(f: var Frame, widget: MenuBar, area: Rect,
+             state: var MenuBarState) =
+  widget.render(f.buf, area, state)
+
+proc render*(f: var Frame, widget: Modal, area: Rect,
+             state: ModalState): Rect =
+  ## Draw a modal over the frame; returns the inner rect to draw
+  ## dialog content into (empty when closed).
+  widget.render(f.buf, area, state)
+
+proc render*(f: var Frame, widget: CommandPalette, area: Rect,
+             state: var PaletteState) =
+  f.setCursor(widget.render(f.buf, area, state))
+
+proc render*(f: var Frame, toasts: Toasts, area: Rect,
+             theme: Theme = defaultTheme) =
+  toasts.render(f.buf, area, theme)
+
+# ------------------------------------------------------------- headless
+
 proc renderHeadless*(width, height: int, draw: DrawProc): Buffer =
   ## Render one frame without a terminal. The returned buffer can be
   ## inspected cell by cell or turned into text with `snapshot`.
@@ -67,6 +128,14 @@ proc renderHeadless*(width, height: int, draw: DrawProc): Buffer =
                     area: rect(0, 0, width, height))
   draw(frame)
   frame.buf
+
+proc renderHeadlessFrame*(width, height: int,
+                          draw: DrawProc): Frame =
+  ## Like `renderHeadless`, but returns the whole frame, including
+  ## the cursor position a focused text widget requested.
+  result = Frame(buf: newBuffer(width, height),
+                 area: rect(0, 0, width, height))
+  draw(result)
 
 proc run*(app: App, draw: DrawProc, onEvent: EventProc) =
   var term: Terminal
@@ -76,6 +145,9 @@ proc run*(app: App, draw: DrawProc, onEvent: EventProc) =
     var (w, h) = terminalSize()
     var prev = newBuffer(w, h)
     var needsClear = true
+    var lastCursorVisible = false
+    var lastCursorX = -1
+    var lastCursorY = -1
     while true:
       let (cw, ch) = terminalSize()
       if cw != w or ch != h:
@@ -87,10 +159,23 @@ proc run*(app: App, draw: DrawProc, onEvent: EventProc) =
           break
       var frame = Frame(buf: newBuffer(w, h), area: rect(0, 0, w, h))
       draw(frame)
+      let cleared = needsClear
       if needsClear:
         clearScreen()
         needsClear = false
-      drawFrame(prev, frame.buf)
+      # Only emit cursor sequences when the cursor state changes,
+      # so idle frames produce no output at all.
+      if frame.cursorVisible != lastCursorVisible or
+         (frame.cursorVisible and
+          (frame.cursorX != lastCursorX or
+           frame.cursorY != lastCursorY)) or cleared:
+        drawFrame(prev, frame.buf, frame.cursorX, frame.cursorY,
+                  frame.cursorVisible)
+        lastCursorVisible = frame.cursorVisible
+        lastCursorX = frame.cursorX
+        lastCursorY = frame.cursorY
+      else:
+        drawFrame(prev, frame.buf)
       prev = frame.buf
       if interruptPending:
         break
