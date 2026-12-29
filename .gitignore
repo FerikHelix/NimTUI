@@ -1,0 +1,10 @@
+bin/
+nimcache/
+*.exe
+/examples/hello
+/examples/gallery
+/tests/tlayout
+/tests/tbuffer
+/tests/tevent
+/tests/twidgets
+/tests/theadless
