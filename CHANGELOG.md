@@ -1,5 +1,54 @@
 # Changelog
 
+## 0.4.0
+
+Slider, calendar, markdown rendering, and terminal images.
+
+### Added
+
+- **Slider** (`slider` / `SliderState`) — ←/→/h/l step, PgUp/PgDn
+  10 steps, Home/End, click/drag on the track, clamp + step-grid
+  snapping (`snapValue` exported), int-friendly and float ranges,
+  label + formatted value + unit, focused style.
+- **Calendar** (`calendar` / `CalendarState` / `CalDate`) — month
+  grid with dimmed adjacent-month days, ←/→ day, ↑/↓ week,
+  PgUp/PgDn month, `[`/`]` year, `t` today, Enter confirms
+  (`confirmed`/`chosen`), click select / click-again confirm,
+  configurable first weekday, injectable `today`. Pure date math
+  (`isLeapYear`, `daysInMonth`, `dayOfWeek`, `addDays`,
+  `addMonths` with day clamping), exported and tested.
+- **Markdown** (`markdown` / `MarkdownState`) — headings,
+  bold/italic/bold-italic/strike, inline code, links (styled,
+  URL in span; no OSC 8 yet), images as alt text, nested
+  unordered/ordered lists, blockquotes, fenced code, horizontal
+  rules, pipe tables with alignment; word wrap preserving span
+  styles, scroll state (keys + wheel), per-source/width cache.
+  `parseMarkdown`, `wrapMarkdown`, `parseInline` exported.
+  Unclosed markers render literally.
+- **Images** (`PixelBuffer`, `halfBlockImage`, `app.displayImage`)
+  — RGBA pixel buffer supplied by the app (no PNG/JPEG decoding),
+  box downscale, aspect-preserving half-block (▀) rendering with
+  alpha blending; Kitty graphics encoder (chunked base64 RGBA,
+  cell placement, delete), Sixel encoder (fixed 6×6×6 cube),
+  iTerm2 OSC 1337 encoder from encoded bytes; env-based protocol
+  detection with `NIMTUI_IMAGE_PROTOCOL` override; native images
+  queued like OSC 52 and written once after the event batch.
+- Gallery: 4 new pages (Slider, Calendar, Markdown, Image),
+  24 pages total; palette gained goto commands for them.
+
+### Compatibility
+
+- All v0.1–v0.3 APIs keep working unchanged; the existing test
+  suite passes as-is. `App` gained an `images` field (shared ref)
+  — constructing `App` via `newApp` is unaffected.
+
+### Known limits
+
+- Kitty/Sixel/iTerm2 sequences are byte-level unit-tested, not
+  visually verified on a supporting terminal; half-block is the
+  verified visual path. No capability probing; detection is
+  env-only. Markdown is a documented subset.
+
 ## 0.3.0
 
 Charts, form controls, spinner, and clipboard copy.

@@ -6,11 +6,12 @@ function of your application state, redraw it every frame, and
 NimTUI diffs the result against the previous frame so only changed
 cells reach the terminal. Pure Nim, no dependencies, no macro DSL.
 
-> **Status: v0.3.0 — early but usable.** Core renderer, layout,
+> **Status: v0.4.0 — early but usable.** Core renderer, layout,
 > events, widgets, text input/textarea, focus, modal, command
 > palette, tree, menu, toasts, theming, charts, form controls,
-> spinner and OSC 52 clipboard copy — all tested headlessly and
-> in a real PTY. Linux/POSIX first; Windows is not supported yet.
+> spinner, OSC 52 clipboard copy, slider, calendar, markdown
+> rendering and terminal images — all tested headlessly and in a
+> real PTY. Linux/POSIX first; Windows is not supported yet.
 > See [CHANGELOG.md](CHANGELOG.md).
 
 ## Install
@@ -96,6 +97,17 @@ quit, on exception, and on SIGINT/SIGTERM.
 - **Clipboard** — `app.copyToClipboard(text)` via OSC 52; the
   copy lands on the clipboard of the machine your terminal runs
   on, even over SSH. Copy only (see Limitations).
+- **Slider & calendar** — `slider` (keys + click/drag, step
+  snapping, int or float) and `calendar` (month grid, keyboard +
+  click navigation, injectable today for deterministic tests).
+- **Markdown** — `markdown(source, theme)` renders a practical
+  subset: headings, bold/italic/code/links, nested lists,
+  blockquotes, fenced code, rules and pipe tables, wrapped and
+  scrollable. `parseMarkdown`/`wrapMarkdown` are exported.
+- **Images** — `halfBlockImage` renders RGBA pixels as ▀ cells in
+  any truecolor terminal; Kitty graphics, Sixel and iTerm2
+  encoders plus env-based protocol detection for native images.
+  No PNG/JPEG decoding (see Limitations).
 - **Headless rendering** — `renderHeadless(w, h, draw)` renders a
   frame into an in-memory buffer; `buffer.snapshot()` turns it into
   text. This is how the test suite verifies rendering without a
@@ -200,6 +212,50 @@ after the event batch. Call it from event handlers, not from
 draw. Inside tmux/Zellij it may need passthrough/clipboard
 permission; most modern terminals accept OSC 52 writes directly.
 
+## Slider, calendar, markdown, images
+
+```nim
+var volume = newSliderState(65)                 # 0..100 step 1
+var zoom = newSliderState(1.0, 0.5, 4.0, step = 0.25)
+var cal = newCalendarState()                    # selected = today
+var mdState = newMarkdownState()
+var img = newPixelBuffer(64, 64)                # your RGBA pixels
+img.setPixel(10, 10, rgba(255, 0, 0))
+
+# draw:
+f.render(slider("Volume", darkTheme, unit = "%"), volArea, volume,
+         focused = focus.isFocused("volume"))
+f.render(calendar(darkTheme), calArea, cal, focused = true)
+f.render(markdown(docSource, darkTheme), mdArea, mdState)
+f.render(halfBlockImage(img), imgArea) # any truecolor terminal
+
+# events:
+discard volume.handleEvent(slider("Volume", darkTheme), ev)
+discard volume.handleMouse(slider("Volume", darkTheme), volArea, ev)
+if cal.handleEvent(calendar(darkTheme), ev) and cal.confirmed:
+  echo "picked ", cal.chosen        # CalDate, $ gives 2026-12-28
+discard mdState.handleEvent(ev, pageHeight = mdArea.height)
+if ev.kind == evKey and ev.key.kind == keyEnter:
+  discard app.displayImage(img, imgArea) # detected protocol,
+                                         # queued like OSC 52
+```
+
+Markdown subset: headings, `**bold**`, `*italic*`, `` `code` ``,
+`[links](url)` (styled + URL kept in the span; no OSC 8 yet),
+nested lists, blockquotes, fenced code, rules, pipe tables with
+alignment. Unclosed markers render literally. No HTML, reference
+links, footnotes or syntax highlighting.
+
+Images: the app supplies RGBA pixels (`PixelBuffer`) or, for
+iTerm2, encoded file bytes — NimTUI does not decode or encode
+PNG/JPEG. Half-block is the visually verified path; Kitty/Sixel/
+iTerm2 sequences are byte-level tested but were not visually
+verified on a supporting terminal during development.
+`detectImageProtocol()` reads env vars only (no capability
+probing); `NIMTUI_IMAGE_PROTOCOL=kitty|sixel|iterm2|halfblock`
+overrides. Reserve blank cells under native images — the diff
+renderer does not know they are there.
+
 ## Examples
 
 ```sh
@@ -224,7 +280,7 @@ nimble test
 - `block` is a Nim keyword, so the constructor is `blockWidget`
   (alias `blk`).
 
-## Limitations (v0.3)
+## Limitations (v0.4)
 
 - POSIX only (Linux tested; macOS should work via the same ANSI +
   termios path but is unverified). No Windows backend yet.
@@ -232,8 +288,16 @@ nimble test
   movement is per-rune (combining sequences move in steps).
 - Unicode width is a compact range table, not full UAX #11/#29;
   exotic scripts may differ by a cell from some terminals.
-- No Kitty graphics / sixel images. Ctrl-Z suspend is not
-  handled specially.
+- Images: no PNG/JPEG decoding or encoding; Kitty/Sixel/iTerm2
+  encoders are byte-tested, not visually verified on supporting
+  hardware; detection is env-based with no capability probing;
+  multiplexers may need passthrough. Half-block rendering is the
+  verified visual path. Sixel uses a fixed 6×6×6 color cube, so
+  gradients band.
+- Markdown is a subset (see above); links are styled spans with
+  URLs, not OSC 8 hyperlinks; code/table lines clip instead of
+  wrapping.
+- Ctrl-Z suspend is not handled specially.
 - Clipboard is OSC 52 **copy only** — reading the clipboard back
   is not implemented (terminals block it for security), and
   multiplexers (tmux/Zellij) may need passthrough settings.

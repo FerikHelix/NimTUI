@@ -2,9 +2,10 @@
 ##
 ## Every built-in widget gets a page. Navigate with ↑/↓ (or click
 ## the sidebar), interact with ←/→, quit with q. Input, Textarea,
-## Tree and Controls pages capture the keyboard while active (so q
-## types instead of quitting) — Esc returns to navigation. Ctrl-P
-## opens the command palette from anywhere.
+## Tree, Controls, Slider, Calendar and Markdown pages capture
+## the keyboard while active (so q types instead of quitting) —
+## Esc returns to navigation. Ctrl-P opens the command palette
+## from anywhere.
 ##
 ## Run with: nimble gallery
 ##       or: nim c -d:release --path:src -o:bin/gallery examples/gallery.nim
@@ -17,7 +18,8 @@ import nimtui
 let pages = @["Block", "Paragraph", "List", "Table", "Tabs", "Gauge",
               "Scrollbar", "Colors", "Input", "Textarea", "Modal",
               "Palette", "Tree", "Menu", "Toast", "Theme",
-              "Charts", "Controls", "Spinner", "Clipboard"]
+              "Charts", "Controls", "Spinner", "Clipboard",
+              "Slider", "Calendar", "Markdown", "Image"]
 
 const
   pageInput = 8
@@ -32,6 +34,10 @@ const
   pageControls = 17
   pageSpinner = 18
   pageClipboard = 19
+  pageSlider = 20
+  pageCalendar = 21
+  pageMarkdown = 22
+  pageImage = 23
 
 var app = newApp(tickRateMs = 100)
 
@@ -58,11 +64,12 @@ var
   emailState = newInputState("")
   passwordState = newInputState("")
   notesState = newTextareaState(
-    "NimTUI v0.3 notes\n" &
+    "NimTUI v0.4 notes\n" &
     "- input + textarea with real cursor\n" &
     "- modal, command palette, tree, menu\n" &
     "- toasts and themes\n" &
     "- charts, controls, spinner, OSC 52\n" &
+    "- slider, calendar, markdown, images\n" &
     "Type here — Esc returns to navigation.")
   modalState = ModalState(open: false)
   paletteState = newPaletteState()
@@ -88,7 +95,81 @@ var
                    newSpinnerState(spinArc, 150)]
   clipboardStatus = "(nothing copied yet)"
 
-const clipboardSample = "Hello from NimTUI v0.3 — copied via OSC 52!"
+  # v0.4 demo state
+  sliderFocus = newFocusRing(["volume", "brightness", "zoom"])
+  volumeState = newSliderState(65)
+  brightnessState = newSliderState(80)
+  zoomState = newSliderState(1.0, 0.5, 4.0, step = 0.25)
+  sliderRects: seq[Rect]
+  calState = newCalendarState()
+  calStatus = "(nothing chosen yet)"
+  calRect: Rect
+  mdState = newMarkdownState()
+  mdAreaHeight = 10
+  imageStatus = "(no native image emitted yet)"
+  imageRect: Rect
+
+const clipboardSample = "Hello from NimTUI v0.4 — copied via OSC 52!"
+
+const markdownSample = """
+# NimTUI Markdown
+
+A **bold** claim, an *italic* aside, `inline code`, and a
+[link to Nim](https://nim-lang.org) — all styled and wrapped
+to the width of this pane. Resize the terminal and watch the
+text reflow; scroll with the arrow keys or the wheel.
+
+## Features
+
+- Headings, lists, quotes, code, tables, rules
+- Nested items
+  - like this one
+  - and this one
+- **Bold with *nested italic* inside**
+
+1. First ordered item
+2. Second ordered item
+3. Third, with `code`
+
+> Blockquotes are dimmed and italic, with an accent bar.
+> They wrap too, keeping the bar on every line.
+
+```nim
+var app = newApp()
+app.run(draw = draw, onEvent = onEvent)
+```
+
+| Widget   | Since | Notes            |
+|:---------|------:|:-----------------|
+| Slider   |   0.4 | keys + mouse     |
+| Calendar |   0.4 | injectable today |
+| Markdown |   0.4 | this page        |
+| Image    |   0.4 | half-block/Kitty |
+
+---
+
+Unclosed markers like **this render literally, and escapes
+like \*this\* stay plain. That is the whole subset — no
+HTML, no footnotes, no syntax highlighting (yet).
+"""
+
+proc demoImage(): PixelBuffer =
+  ## Procedural sunset: gradient sky, sun disc, dark hills.
+  result = newPixelBuffer(96, 96)
+  for y in 0 ..< 96:
+    for x in 0 ..< 96:
+      let t = y.float / 95.0
+      var r = int(30.0 + 225.0 * t)
+      var g = int(20.0 + 110.0 * t * t)
+      var b = int(90.0 - 60.0 * t)
+      let dx = x - 62
+      let dy = y - 38
+      if dx * dx + dy * dy < 18 * 18:
+        r = 255; g = 220; b = 120
+      let hill = 72 + int(8.0 * sin(x.float / 11.0))
+      if y > hill:
+        r = 24; g = 34; b = 30
+      result.setPixel(x, y, rgba(r, g, b))
 
 
 proc theme(): Theme = builtinThemes[themeIdx]
@@ -107,7 +188,7 @@ let fruits = @["Apples", "Bananas", "Cherries", "Dates", "Elderberries",
                "Kiwis", "Lemons", "Mangoes", "Nectarines", "Oranges"]
 
 let tableRows = @[
-  @["nimtui", "0.3.0", "immediate-mode TUI"],
+  @["nimtui", "0.4.0", "immediate-mode TUI"],
   @["illwill", "0.4.1", "low-level terminal"],
   @["tatui", "1.0.0", "ratatui-style widgets"],
   @["illview", "0.1.0", "retained, Turbo Vision"],
@@ -126,7 +207,9 @@ let treeRoots = @[
         treeNode("overlay.nim"), treeNode("style.nim"),
         treeNode("theme.nim"), treeNode("tree.nim"),
         treeNode("chart.nim"), treeNode("controls.nim"),
-        treeNode("clipboard.nim"),
+        treeNode("clipboard.nim"), treeNode("slider.nim"),
+        treeNode("calendar.nim"), treeNode("markdown.nim"),
+        treeNode("image.nim"),
         treeNode("unicode_width.nim"), treeNode("widgets.nim"),
       ], expanded = true),
       treeNode("nimtui.nim"),
@@ -136,7 +219,8 @@ let treeRoots = @[
     treeNode("tests", @[
       treeNode("tbuffer.nim"), treeNode("tevent.nim"),
       treeNode("tlayout.nim"), treeNode("twidgets.nim"),
-      treeNode("twidgets2.nim"), treeNode("twidgets3.nim")]),
+      treeNode("twidgets2.nim"), treeNode("twidgets3.nim"),
+      treeNode("twidgets4.nim")]),
     treeNode("README.md"),
     treeNode("CHANGELOG.md"),
     treeNode("nimtui.nimble"),
@@ -180,6 +264,10 @@ proc currentPalette(): CommandPalette =
     command("goto-controls", "Go to Controls page", "page"),
     command("goto-spinner", "Go to Spinner page", "page"),
     command("goto-clipboard", "Go to Clipboard page", "page"),
+    command("goto-slider", "Go to Slider page", "page"),
+    command("goto-calendar", "Go to Calendar page", "page"),
+    command("goto-markdown", "Go to Markdown page", "page"),
+    command("goto-image", "Go to Image page", "page"),
     command("copy-sample", "Copy sample text (OSC 52)", "c"),
     command("open-modal", "Open modal dialog", "Enter"),
     command("push-toast", "Push a toast", "1"),
@@ -189,7 +277,8 @@ proc currentPalette(): CommandPalette =
 
 proc setPage(n: int) =
   page = clamp(n, 0, pages.len - 1)
-  capture = page in {pageInput, pageTextarea, pageTree, pageControls}
+  capture = page in {pageInput, pageTextarea, pageTree, pageControls,
+                     pageSlider, pageCalendar, pageMarkdown}
   editorState.open = false
 
 proc cycleTheme() =
@@ -631,6 +720,82 @@ proc drawClipboardPage(f: var Frame, area: Rect) =
     "Status: " & clipboardStatus, theme()),
     rows[1].inner(1, 0))
 
+# ------------------------------------------------------------- v0.4 pages
+
+proc drawSliderPage(f: var Frame, area: Rect) =
+  let rows = area.split(vertical,
+    [length(2), length(1), length(1), length(1), fill()],
+    spacing = 1)
+  f.render(paragraph(
+    "Tab cycles sliders. ←/→ step, PgUp/PgDn jump by 10, " &
+    "Home/End ends. Click or drag on a track.",
+    style = theme().mutedStyle), rows[0])
+  sliderRects = @[rows[1], rows[2], rows[3]]
+  f.render(slider("Volume", theme(), unit = "%"), rows[1],
+           volumeState,
+           focused = capture and sliderFocus.isFocused("volume"))
+  f.render(slider("Brightness", theme(), unit = "%"), rows[2],
+           brightnessState,
+           focused = capture and
+                     sliderFocus.isFocused("brightness"))
+  f.render(slider("Zoom", theme(), unit = "x"), rows[3], zoomState,
+           focused = capture and sliderFocus.isFocused("zoom"))
+  f.render(paragraph(
+    "volume=" & sliderValueText(volumeState) &
+    "  brightness=" & sliderValueText(brightnessState) &
+    "  zoom=" & sliderValueText(zoomState) &
+    "\nFloat sliders snap to their step grid (zoom: 0.25).",
+    theme()), rows[4])
+
+proc drawCalendarPage(f: var Frame, area: Rect) =
+  let cols = area.split(horizontal, [length(25), fill()],
+                        spacing = 2)
+  let b = blk(theme(), title = " pick a date ",
+              borderType = borderRounded, focused = capture)
+  f.render(b, cols[0])
+  calRect = b.innerArea(cols[0]).inner(1, 1)
+  f.render(calendar(theme()), calRect, calState, focused = capture)
+  f.render(paragraph(
+    "Selected: " & $calState.selected & "\n" &
+    "Today:    " & $calState.today & "\n" &
+    "Chosen:   " & calStatus & "\n\n" &
+    "←/→ day · ↑/↓ week · PgUp/PgDn month\n" &
+    "[ ] year · t today · Enter choose\n" &
+    "Click a day to select, click again to choose.",
+    theme()), cols[1].inner(0, 1))
+
+proc drawMarkdownPage(f: var Frame, area: Rect) =
+  mdAreaHeight = area.height
+  f.render(markdown(markdownSample, theme()), area, mdState)
+
+proc emitNativeImage(protocol: ImageProtocol) =
+  if app.displayImage(demoImage(), imageRect, protocol, id = 42):
+    imageStatus = protocolName(protocol) &
+      " sequence emitted at the image rect"
+    discard toasts.push("Emitted " & protocolName(protocol) &
+                        " image", toastInfo)
+  else:
+    imageStatus = protocolName(protocol) &
+      " not queued (half-block renders in-frame)"
+
+proc drawImagePage(f: var Frame, area: Rect) =
+  let rows = area.split(vertical, [fill(), length(6)], spacing = 1)
+  imageRect = rows[0]
+  f.render(halfBlockImage(demoImage(),
+                          background = theme().bg), rows[0])
+  f.render(paragraph(
+    "Half-block rendering (▀ cells, truecolor) of a procedural " &
+    "96×96 sunset — visible in every terminal.\n" &
+    "Detected protocol: " & protocolName(detectImageProtocol()) &
+    " (env only, no probing)\n" &
+    "Enter: emit Kitty graphics · s: emit Sixel · " &
+    "d: delete Kitty image\n" &
+    "Status: " & imageStatus & "\n" &
+    "Native sequences are byte-verified; on a terminal without " &
+    "support they are ignored or shown as garbage — half-block " &
+    "is the safe path. NimTUI does not decode PNG/JPEG.",
+    theme()), rows[1])
+
 # ------------------------------------------------------------------- draw
 
 proc footerText(): string =
@@ -650,7 +815,15 @@ proc footerText(): string =
         " ↑↓ choose · Enter select · Esc close dropdown"
       else:
         " Tab next control · Space toggle/select · Esc navigation"
+    of pageSlider:
+      " Tab next slider · ←→ adjust · PgUp/PgDn ±10 · Esc navigation"
+    of pageCalendar:
+      " ←→ day · ↑↓ week · PgUp/PgDn month · Enter choose · Esc nav"
+    of pageMarkdown:
+      " ↑↓/j/k scroll · PgUp/PgDn page · g/G ends · Esc navigation"
     else: " Esc navigation"
+  elif page == pageImage:
+    " Enter Kitty · s Sixel · d delete · ↑↓ page · Ctrl-P · q quit"
   elif page == pageClipboard:
     " c copy sample (OSC 52) · ↑↓ page · Ctrl-P palette · q quit"
   else:
@@ -670,7 +843,7 @@ proc draw(f: var Frame) =
                           style(fg = accent(), bg = theme().panelBg,
                                 attrs = {attrBold}))
   discard f.buf.setString(hInner.x + 8, hInner.y,
-                          "widget gallery · v0.3.0",
+                          "widget gallery · v0.4.0",
                           style(fg = muted(), bg = theme().panelBg))
   let themeLabel = "theme: " & theme().name
   discard f.buf.setString(hInner.right - themeLabel.len, hInner.y,
@@ -706,7 +879,11 @@ proc draw(f: var Frame) =
   of pageCharts: drawChartsPage(f, main)
   of pageControls: drawControlsPage(f, main)
   of pageSpinner: drawSpinnerPage(f, main)
-  else: drawClipboardPage(f, main)
+  of pageClipboard: drawClipboardPage(f, main)
+  of pageSlider: drawSliderPage(f, main)
+  of pageCalendar: drawCalendarPage(f, main)
+  of pageMarkdown: drawMarkdownPage(f, main)
+  else: drawImagePage(f, main)
   # Footer
   f.buf.fillRect(rows[2], " ", theme().panelStyle)
   f.render(paragraph(footerText(),
@@ -762,6 +939,10 @@ proc applyCommand(id: string): bool =
   of "goto-controls": setPage(pageControls)
   of "goto-spinner": setPage(pageSpinner)
   of "goto-clipboard": setPage(pageClipboard)
+  of "goto-slider": setPage(pageSlider)
+  of "goto-calendar": setPage(pageCalendar)
+  of "goto-markdown": setPage(pageMarkdown)
+  of "goto-image": setPage(pageImage)
   of "copy-sample": copySample()
   of "open-modal": modalState.open = true
   of "push-toast":
@@ -872,6 +1053,15 @@ proc onEvent(ev: Event): bool =
                                  mainRect, ev):
         discard controlsFocus.focus("editor")
         return true
+    if page == pageCalendar:
+      if calState.handleClick(calendar(theme()), calRect, ev):
+        capture = true
+        if calState.confirmed:
+          calStatus = $calState.chosen
+          calState.confirmed = false
+          discard toasts.push("Date chosen: " & calStatus,
+                              toastSuccess)
+        return true
     if page == pageTree and treeRect.contains(ev.mouse.x, ev.mouse.y):
       let idx = treeState.offset + ev.mouse.y - treeRect.y
       let rows = visibleRows(treeRoots)
@@ -882,8 +1072,25 @@ proc onEvent(ev: Event): bool =
           rows[idx].node.expanded = not rows[idx].node.expanded
       return true
     return true
+  if ev.kind == evMouse and page == pageSlider and
+     ev.mouse.kind in {mousePress, mouseDrag}:
+    capture = true
+    let widgets = [slider("Volume", theme(), unit = "%"),
+                   slider("Brightness", theme(), unit = "%"),
+                   slider("Zoom", theme(), unit = "x")]
+    if sliderRects.len == 3:
+      if volumeState.handleMouse(widgets[0], sliderRects[0], ev):
+        discard sliderFocus.focus("volume")
+      elif brightnessState.handleMouse(widgets[1], sliderRects[1],
+                                       ev):
+        discard sliderFocus.focus("brightness")
+      elif zoomState.handleMouse(widgets[2], sliderRects[2], ev):
+        discard sliderFocus.focus("zoom")
+    return true
   if ev.kind == evMouse:
-    if not capture:
+    if page == pageMarkdown:
+      discard mdState.handleEvent(ev, pageHeight = mdAreaHeight)
+    elif not capture:
       if ev.mouse.kind == mouseWheelDown:
         setPage(page + 1)
       elif ev.mouse.kind == mouseWheelUp:
@@ -915,6 +1122,30 @@ proc onEvent(ev: Event): bool =
         discard notesState.handleEvent(ev)
     of pageTree:
       discard treeState.handleEvent(treeRoots, ev)
+    of pageSlider:
+      if sliderFocus.handleEvent(ev):
+        return true
+      case sliderFocus.current
+      of "volume":
+        discard volumeState.handleEvent(
+          slider("Volume", theme(), unit = "%"), ev)
+      of "brightness":
+        discard brightnessState.handleEvent(
+          slider("Brightness", theme(), unit = "%"), ev)
+      of "zoom":
+        discard zoomState.handleEvent(
+          slider("Zoom", theme(), unit = "x"), ev)
+      else:
+        discard
+    of pageCalendar:
+      if calState.handleEvent(calendar(theme()), ev) and
+         calState.confirmed:
+        calStatus = $calState.chosen
+        calState.confirmed = false
+        discard toasts.push("Date chosen: " & calStatus,
+                            toastSuccess)
+    of pageMarkdown:
+      discard mdState.handleEvent(ev, pageHeight = mdAreaHeight)
     of pageControls:
       var consumed = false
       if editorState.open:
@@ -956,8 +1187,11 @@ proc onEvent(ev: Event): bool =
       interact(-1)
     of keyEnter:
       case page
-      of pageInput, pageTextarea, pageTree, pageControls:
+      of pageInput, pageTextarea, pageTree, pageControls,
+         pageSlider, pageCalendar, pageMarkdown:
         capture = true
+      of pageImage:
+        emitNativeImage(imgKitty)
       of pageClipboard:
         copySample()
       of pageModal:
@@ -982,10 +1216,17 @@ proc onEvent(ev: Event): bool =
         setPage(page - 1)
       elif ev.isChar('i') and
            page in {pageInput, pageTextarea, pageTree,
-                    pageControls}:
+                    pageControls, pageSlider, pageCalendar,
+                    pageMarkdown}:
         capture = true
       elif ev.isChar('c') and page == pageClipboard:
         copySample()
+      elif ev.isChar('s') and page == pageImage:
+        emitNativeImage(imgSixel)
+      elif ev.isChar('d') and page == pageImage:
+        app.deleteImages(42)
+        imageStatus = "Kitty delete emitted"
+        discard toasts.push("Kitty image deleted", toastInfo)
       elif ev.isChar('o') and page == pageModal:
         modalState.open = true
       elif ev.isChar('t') and page == pageTheme:
